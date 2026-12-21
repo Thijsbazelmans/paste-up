@@ -29,6 +29,7 @@ Tip: in Photos, touch and hold the subject of a photo, choose **Copy**, then
 | Zoom the page | pinch on an empty part of the board; double-tap the board to fit the page |
 | Flip | Flip ↔ and Flip ↕ mirror across the page |
 | Order | Order, or drag rows in Layers (top of the list is on top) |
+| Cut out the subject | **Subject** in Cut: tap the thing you want (or draw loosely around it) and a small model on the phone finds its outline. The first time it downloads about 45 MB; after that it works offline |
 | Cut | Freehand, rectangle, ellipse or polygon; **Keep inside** or **Cut away**. Cuts add up, and the cut-away part shows as a ghost while cutting. **Remove all cuts** brings the whole picture back |
 | Clip | the picture shows only inside (or outside) another one, like a clipping mask in Photoshop. Hide the shape to use it as a stencil only |
 | Undo | the arrows at the top |

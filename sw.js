@@ -1,7 +1,7 @@
 // Offline mode. The app's own files: network first, so a new version shows up as
 // soon as there is a connection, with the cache as the fallback. Files from
 // elsewhere (the cut-out model) never change, so they come from the cache first.
-const CACHE = 'paste-up-v1';
+const CACHE = 'paste-up-v2';
 const SHELL = [
   './',
   'index.html',
@@ -17,6 +17,7 @@ const SHELL = [
   'js/images.js',
   'js/render.js',
   'js/cut.js',
+  'js/subject.js',
   'js/history.js',
   'js/store.js',
   'js/icons.js',

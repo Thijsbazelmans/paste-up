@@ -38,13 +38,14 @@ function boxShape(shape, a, b) {
 }
 
 export const SHAPES = {
+  subject: { label: 'Subject', hint: { keep: 'Tap what you want to keep, or draw loosely around it.', remove: 'Tap what you want to cut away, or draw loosely around it.' } },
   free: { label: 'Freehand', hint: { keep: 'Draw around what you want to keep.', remove: 'Draw around what you want to cut away.' } },
   rect: { label: 'Rectangle', hint: { keep: 'Drag across what you want to keep.', remove: 'Drag across what you want to cut away.' } },
   ellipse: { label: 'Ellipse', hint: { keep: 'Drag across what you want to keep.', remove: 'Drag across what you want to cut away.' } },
   poly: { label: 'Polygon', hint: { keep: 'Tap the corners. Tap the first one again to close.', remove: 'Tap the corners. Tap the first one again to close.' } },
 };
 
-export function cutTool({ shape = 'free', mode = 'keep', onPoints = () => {} } = {}) {
+export function cutTool({ shape = 'free', mode = 'keep', onPoints = () => {}, onSubject = () => {} } = {}) {
   let pts = []; // page points
   let a = null;
   let b = null;
@@ -67,16 +68,22 @@ export function cutTool({ shape = 'free', mode = 'keep', onPoints = () => {} } =
     mode,
     ghost: true,
     down(page) {
-      if (tool.shape === 'free') pts = [page];
+      if (tool.shape === 'free' || tool.shape === 'subject') pts = [page];
       else if (tool.shape !== 'poly') a = b = page;
     },
     move(page, screen) {
-      if (tool.shape === 'free' && pts.length) {
+      if ((tool.shape === 'free' || tool.shape === 'subject') && pts.length) {
         if (dist(toScreen(pts[pts.length - 1]), screen) > 2) pts.push(page);
       } else if (a) b = page;
     },
     up(page, screen, moved) {
-      if (tool.shape === 'free') {
+      if (tool.shape === 'subject') {
+        const o = selected();
+        const loop = moved && pts.length > 4 ? simplify(pts.map(toScreen), 2).map(toPage) : [page];
+        const clamp = (n) => Math.min(1, Math.max(0, n));
+        if (o) onSubject(loop.map((p) => pageToUv(o, ...p).map(clamp)));
+        pts = [];
+      } else if (tool.shape === 'free') {
         if (pts.length > 4) finish(pts);
         pts = [];
       } else if (tool.shape === 'poly') {

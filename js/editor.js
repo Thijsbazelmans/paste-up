@@ -4,7 +4,7 @@
 // One finger: tap to select, drag an object to move it, drag empty board to pan.
 // Two fingers: on the selected object, pinch and turn it; elsewhere, zoom the view.
 // Corner handles scale, the knob above turns. A tool (cut, pick) takes over one finger.
-import { objectTexture, whenReady } from './images.js';
+import { objectTexture, whenReady, tex } from './images.js';
 import { drawObjects, paint } from './render.js';
 import { bgColor, corners, centre, topAt, byId, transformed, hits, newObject, PAGES } from './doc.js';
 import * as history from './history.js';
@@ -63,6 +63,12 @@ export function close() {
 function resize() {
   const r = board.getBoundingClientRect();
   if (!r.width || !r.height) return;
+  // keep what was in the middle in the middle: a turned phone, an opened sheet
+  if (E.W && E.doc && !needsFit) {
+    E.view.x += (r.width - E.W) / 2;
+    E.view.y += (r.height - E.H) / 2;
+    updateGrid();
+  }
   E.W = r.width;
   E.H = r.height;
   E.dpr = Math.min(3, window.devicePixelRatio || 1);
@@ -153,11 +159,11 @@ function draw() {
   const o = selected();
   // while cutting, the parts already cut away show as a ghost
   if (o && E.tool?.ghost && !o.hidden) {
-    const img = objectTexture(o);
-    if (img) {
+    const t = tex(o.asset);
+    if (t) {
       ctx.setTransform(...base);
       ctx.globalAlpha = 0.28;
-      paint(ctx, { ...o, cuts: [] }, img);
+      paint(ctx, { ...o, cuts: [] }, t.img);
       ctx.globalAlpha = 1;
     }
   }

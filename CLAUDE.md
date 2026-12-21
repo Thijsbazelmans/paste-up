@@ -22,6 +22,7 @@ Collage editor for the phone, a static web app. Owner's notes for Claude.
 | `js/doc.js` | document model and geometry (page ↔ object ↔ 0..1 picture coordinates) |
 | `js/render.js` | drawing: cuts are canvas clips, a clip to an object is a composite |
 | `js/cut.js` | the cutting and picking tools |
+| `js/subject.js` | Subject cut-out: MediaPipe Interactive Segmenter (MagicTouch, Apache 2.0), pinned `@mediapipe/tasks-vision@1.5.0` from jsDelivr, model from Hugging Face; the result is stored as a matte asset |
 | `js/images.js` | import, decoding, alpha maps for hit tests, matte textures |
 | `js/store.js` | IndexedDB: projects, assets (original + ≤2048 px working copy), thumbs |
 

@@ -156,6 +156,9 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 .sheet-body { overflow-y: auto; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .row.split { justify-content: space-between; }
+.row.scroll { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-14px - var(--safe-r)) 0 calc(-14px - var(--safe-l)); padding: 0 calc(14px + var(--safe-r)) 0 calc(14px + var(--safe-l)); }
+.row.scroll::-webkit-scrollbar { display: none; }
+.row.scroll .chip { flex: none; }
 .chip {
   border: 1px solid var(--chrome-line); background: var(--raise); border-radius: 999px; padding: 8px 13px;
   font-size: 14px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;

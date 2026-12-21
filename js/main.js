@@ -1,11 +1,12 @@
 // The screens: the list of pages, and the editor's bars and sheets.
 import { I } from './icons.js';
 import * as store from './store.js';
-import { importBlob, toBlob, release, tex } from './images.js';
+import { importBlob, toBlob, release, tex, ready } from './images.js';
 import * as ed from './editor.js';
 import { cutTool, pickTool, SHAPES } from './cut.js';
 import { newProject, PAGES, BACKGROUNDS, byId } from './doc.js';
 import { renderPage } from './render.js';
+import { findSubject, newMatte, isLoaded } from './subject.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -255,6 +256,14 @@ async function openProject(id) {
   closeSheet();
   ed.open(doc);
   refresh();
+  // pictures decode in the background; say so instead of showing a bare page
+  const waits = doc.objects.flatMap((o) => [o.asset, o.matte].filter(Boolean)).map(ready);
+  if (waits.length) {
+    const slow = setTimeout(() => busy('Opening the pictures…'), 250);
+    await Promise.all(waits);
+    clearTimeout(slow);
+    busy(null);
+  }
 }
 
 async function leaveEditor() {
@@ -447,10 +456,15 @@ function openSheet(name) {
   hint(null);
   if (name === 'cut') {
     cut.points = 0;
-    ed.setTool(cutTool({ shape: cut.shape, mode: cut.mode, onPoints: (n) => {
-      cut.points = n;
-      renderSheet();
-    } }));
+    ed.setTool(cutTool({
+      shape: cut.shape,
+      mode: cut.mode,
+      onPoints: (n) => {
+        cut.points = n;
+        renderSheet();
+      },
+      onSubject: cutSubject,
+    }));
   }
   if (name === 'export') {
     out.file = null;
@@ -497,7 +511,7 @@ function renderSheet() {
     const tool = ed.E.tool;
     const cutsLeft = o.cuts.length || o.matte;
     s.innerHTML = `${head('Cut')}
-      <div class="row">${Object.entries(SHAPES).map(([k, v]) =>
+      <div class="row scroll">${Object.entries(SHAPES).map(([k, v]) =>
         `<button class="chip ${cut.shape === k ? 'on' : ''}" type="button" data-shape="${k}">${v.label}</button>`).join('')}</div>
       <div class="row split">
         <div class="seg" role="group" aria-label="What to cut">
@@ -623,6 +637,29 @@ $('#sheet').addEventListener('click', (e) => {
   const pick = e.target.closest('[data-pick]');
   if (pick) ed.select(pick.closest('[data-id]').dataset.id);
 });
+
+// Tap or loop on the picture: the model finds the thing, which becomes the matte.
+let finding = false;
+async function cutSubject(pts) {
+  const o = ed.selected();
+  const t = o && tex(o.asset);
+  if (!t || finding) return;
+  finding = true;
+  busy(isLoaded() ? 'Finding it…' : 'Loading the cut-out tool. The first time takes a while: about 45 MB.');
+  try {
+    const found = await findSubject(t.img, pts);
+    busy('Cutting…');
+    const previous = o.matte ? tex(o.matte)?.img : null;
+    const id = await newMatte(found, previous, t.img.naturalWidth, t.img.naturalHeight, cut.mode);
+    if (!id) toast(cut.mode === 'keep' ? 'Nothing found there. Tap the middle of it.' : 'That would cut away everything.');
+    else if (ed.selected() === o) ed.setMatte(id);
+  } catch (err) {
+    console.error(err);
+    toast(navigator.onLine ? 'The cut-out tool could not start on this device.' : 'The cut-out tool needs a connection the first time.');
+  }
+  finding = false;
+  busy(null);
+}
 
 function startPick() {
   if (doc.objects.filter((q) => !q.hidden).length < 2) {
