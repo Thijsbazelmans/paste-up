@@ -1,0 +1,60 @@
+# Paste-up
+
+A small collage editor for the phone: put pictures on a page, move, scale, turn,
+flip and layer them, cut them out with shapes or by hand, and clip one picture
+into another. Then save the page as a picture.
+
+It is a web app you add to the Home Screen. Everything runs and stays on the
+device: no account, no server, no uploads.
+
+**Open it:** https://thijsbazelmans.github.io/paste-up/
+
+## On the iPhone
+
+1. Open the link in Safari.
+2. Share button, then **Add to Home Screen**.
+3. Open Paste-up from its icon: full screen, and it works offline.
+
+Pictures come in with **Add** (photo library, camera or Files) or **Paste**.
+Tip: in Photos, touch and hold the subject of a photo, choose **Copy**, then
+**Paste** in Paste-up: the subject arrives already cut out.
+
+## Using it
+
+| | |
+|---|---|
+| Select | tap a picture |
+| Move | drag it |
+| Scale and turn | pinch and twist with two fingers, or the corner handles and the knob on top |
+| Zoom the page | pinch on an empty part of the board; double-tap the board to fit the page |
+| Flip | Flip ↔ and Flip ↕ mirror across the page |
+| Order | Order, or drag rows in Layers (top of the list is on top) |
+| Cut | Freehand, rectangle, ellipse or polygon; **Keep inside** or **Cut away**. Cuts add up, and the cut-away part shows as a ghost while cutting. **Remove all cuts** brings the whole picture back |
+| Clip | the picture shows only inside (or outside) another one, like a clipping mask in Photoshop. Hide the shape to use it as a stencil only |
+| Undo | the arrows at the top |
+| Save | the share button at the top: PNG or JPEG, full size (300 dpi) or half |
+
+Nothing is ever cut from the picture itself: cuts and clips are kept separately,
+so they can always be changed or removed.
+
+Pages save themselves on the device. Storage in a browser is not a backup:
+**Save as a file** (the ⋯ on a page) packs a page and its pictures into one
+`.pasteup` file; **Open a saved page** brings it back, also on another device.
+
+## Page sizes
+
+A5 portrait (the zine page) and landscape, A4, square and a 9:16 story, at 300 dpi.
+Paper: white, newsprint, kraft, black or transparent.
+
+## Working on it
+
+No build step and no dependencies: plain HTML, CSS and JavaScript modules.
+
+```
+node serve.mjs          # http://localhost:4334
+node serve.mjs --lan    # also on your Wi-Fi, to try it on a phone (no offline mode over plain http)
+```
+
+GitHub Pages serves the `main` branch as it is; a push is a release. The service
+worker (`sw.js`) fetches the app's files network first, so a phone picks up a new
+version the next time it opens the app online.
