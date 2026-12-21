@@ -28,6 +28,7 @@ export function mount(boardEl, stageEl, handlers) {
   over.setAttribute('aria-hidden', 'true');
   stage.after(over);
   octx = over.getContext('2d');
+  board.classList.toggle('rulers', guides.rulers);
   on = handlers;
   readColors();
   onTheme(() => {
@@ -49,7 +50,7 @@ export function mount(boardEl, stageEl, handlers) {
 
 function readColors() {
   const t = theme();
-  Object.assign(colors, { ink: t.ink, paper: t.paper, cut: t.cut });
+  Object.assign(colors, { ink: t.ink, paper: t.paper, cut: t.cut, grid: t.grid });
   shade = null;
 }
 
@@ -94,9 +95,10 @@ export function fit() {
   if (!E.doc || !E.W) return;
   needsFit = false;
   const m = Math.min(28, E.W * 0.06);
+  const R = guides.rulers ? RULER : 0; // the rulers take the top and left edge
   const { w, h } = E.doc.page;
-  const z = Math.min((E.W - 2 * m) / w, (E.H - 2 * m) / h);
-  E.view = { z, x: (E.W - w * z) / 2, y: (E.H - h * z) / 2 };
+  const z = Math.min((E.W - R - 2 * m) / w, (E.H - R - 2 * m) / h);
+  E.view = { z, x: R + (E.W - R - w * z) / 2, y: R + (E.H - R - h * z) / 2 };
   updateDesk();
   requestDraw();
 }
@@ -244,8 +246,160 @@ function drawOverlay() {
   if (!E.doc) return;
   octx.setTransform(E.dpr, 0, 0, E.dpr, 0, 0);
   octx.imageSmoothingEnabled = false;
+  if (guides.grid) drawGrid(octx);
   drawSelection(octx);
   E.tool?.draw?.(octx);
+  if (guides.rulers) drawRulers(octx);
+}
+
+// ---- rulers and grid, in inches: the page is 300 pixels to the inch ----
+
+export const DPI = 300;
+export const STEPS = [1, 1 / 2, 1 / 4, 1 / 8, 1 / 16, 1 / 32];
+const RULER = 22;
+export const guides = { rulers: false, grid: false, step: 1 / 4 };
+try {
+  Object.assign(guides, JSON.parse(localStorage.getItem('paste-up-guides') || '{}'));
+} catch {
+  // nothing saved, or no storage
+}
+
+export function setGuides(patch) {
+  const had = guides.rulers;
+  Object.assign(guides, patch);
+  try {
+    localStorage.setItem('paste-up-guides', JSON.stringify(guides));
+  } catch {
+    // not remembered, then
+  }
+  board?.classList.toggle('rulers', guides.rulers);
+  // make room for the rulers, or give it back, without the page jumping about
+  if (had !== guides.rulers && E.doc) {
+    const d = guides.rulers ? RULER / 2 : -RULER / 2;
+    E.view.x += d;
+    E.view.y += d;
+    updateDesk();
+  }
+  requestDraw();
+}
+
+const isWhole = (n) => Math.abs(n - Math.round(n)) < 1e-6;
+
+function drawGrid(c) {
+  const { doc, view: v } = E;
+  const inch = DPI * v.z;
+  // too fine to see at this size: every other line, until it is
+  let step = guides.step;
+  while (step * inch < 6 && step < 1) step *= 2;
+  const [x0, y0, w, h] = [v.x, v.y, doc.page.w * v.z, doc.page.h * v.z];
+  const minor = new Path2D();
+  const major = new Path2D();
+  for (let i = 1; i * step * inch < w - 0.5; i++) {
+    const x = Math.round(x0 + i * step * inch) + 0.5;
+    const path = isWhole(i * step) ? major : minor;
+    path.moveTo(x, y0);
+    path.lineTo(x, y0 + h);
+  }
+  for (let i = 1; i * step * inch < h - 0.5; i++) {
+    const y = Math.round(y0 + i * step * inch) + 0.5;
+    const path = isWhole(i * step) ? major : minor;
+    path.moveTo(x0, y);
+    path.lineTo(x0 + w, y);
+  }
+  c.save();
+  c.beginPath();
+  c.rect(x0, y0, w, h);
+  c.clip();
+  c.lineWidth = 1;
+  c.strokeStyle = colors.grid;
+  c.setLineDash([1, 1]);
+  c.stroke(minor);
+  c.setLineDash([]);
+  c.stroke(major);
+  c.restore();
+}
+
+// Rulers along the top and left, like a layout program's: whole inches numbered,
+// and halves, quarters, eighths, sixteenths and thirty-seconds as far as they fit.
+// The selected picture's extent shows as a band.
+const TICKS = [RULER - 8, 10, 7, 5, 4, 3];
+function drawRulers(c) {
+  const { view: v, W, H } = E;
+  const R = RULER;
+  const inch = DPI * v.z;
+  let level = 0;
+  while (level < 5 && inch / 2 ** (level + 1) >= 4) level++;
+  const div = 2 ** level;
+  const every = [1, 2, 5, 10, 20, 50].find((n) => inch * n >= 26) || 100;
+  const o = selected();
+  const span = o && !o.hidden ? corners(o).map(toScreen) : null;
+
+  c.save();
+  c.fillStyle = colors.paper;
+  c.fillRect(0, 0, W, R);
+  c.fillRect(0, 0, R, H);
+  if (span) {
+    const xs = span.map((p) => p[0]);
+    const ys = span.map((p) => p[1]);
+    c.fillStyle = shadeOf(c, colors.ink);
+    c.fillRect(Math.max(R, Math.min(...xs)), 0, Math.max(...xs) - Math.max(R, Math.min(...xs)), R - PX);
+    c.fillRect(0, Math.max(R, Math.min(...ys)), R - PX, Math.max(...ys) - Math.max(R, Math.min(...ys)));
+  }
+  c.fillStyle = colors.ink;
+  c.fillRect(0, R - PX, W, PX);
+  c.fillRect(R - PX, 0, PX, H);
+  c.font = '12px "Pixelify Sans", Geneva, monospace';
+  c.textBaseline = 'top';
+  const tick = (k) => {
+    let l = 0;
+    for (let m = div; k % m !== 0; m /= 2) l++;
+    return l;
+  };
+  for (let k = Math.floor(((R - v.x) / inch) * div); k <= Math.ceil(((W - v.x) / inch) * div); k++) {
+    const x = Math.round(v.x + (k / div) * inch);
+    if (x < R) continue;
+    const l = tick(k);
+    c.fillRect(x, R - PX - TICKS[l], l ? 1 : PX, TICKS[l]);
+    if (!l && (k / div) % every === 0) label(c, String(k / div), x + 3, 2);
+  }
+  for (let k = Math.floor(((R - v.y) / inch) * div); k <= Math.ceil(((H - v.y) / inch) * div); k++) {
+    const y = Math.round(v.y + (k / div) * inch);
+    if (y < R) continue;
+    const l = tick(k);
+    c.fillRect(R - PX - TICKS[l], y, TICKS[l], l ? 1 : PX);
+    if (!l && (k / div) % every === 0) label(c, String(k / div), 2, y + 3);
+  }
+  // the corner says what the numbers are
+  c.fillStyle = colors.paper;
+  c.fillRect(0, 0, R - PX, R - PX);
+  c.fillStyle = colors.ink;
+  c.fillText('in', 4, 5);
+  c.restore();
+}
+
+// a number on a ruler, on a little patch of paper so it reads over the ticks
+function label(c, text, x, y) {
+  const w = c.measureText(text).width;
+  c.fillStyle = colors.paper;
+  c.fillRect(x - 1, y, w + 2, 12);
+  c.fillStyle = colors.ink;
+  c.fillText(text, x, y);
+}
+
+// A quarter of the pixels in a colour.
+const shades = new Map();
+function shadeOf(c, color) {
+  if (!shades.has(color)) {
+    const t = document.createElement('canvas');
+    t.width = t.height = 2;
+    const x = t.getContext('2d');
+    x.fillStyle = color;
+    x.fillRect(0, 0, 1, 1);
+    const p = c.createPattern(t, 'repeat');
+    p.setTransform(new DOMMatrix([PX, 0, 0, PX, 0, 0]));
+    shades.set(color, p);
+  }
+  return shades.get(color);
 }
 
 // A quarter of the pixels in a colour, for see-through fills in 1 bit.
@@ -289,8 +443,33 @@ function handles(o) {
   return { cs, ctr, top, knob: [top[0] + (dx / len) * 30, top[1] + (dy / len) * 30] };
 }
 
-// the turning knob, in pixels
-const KNOB = ['..####..', '.#....#.', '#......#', '#..##..#', '#..##..#', '#......#', '.#....#.', '..####..'];
+// Little pixel pictures for handles: '#' ink, 'o' paper, '.' nothing.
+export const KNOB = ['..####..', '.#oooo#.', '#oooooo#', '#oo##oo#', '#oo##oo#', '#oooooo#', '.#oooo#.', '..####..'];
+export const GRIP = [
+  '.###########.',
+  '#ooooo#ooooo#',
+  '#oooo###oooo#',
+  '#ooo#####ooo#',
+  '#ooooo#ooooo#',
+  '#oo#oo#oo#oo#',
+  '#o#########o#',
+  '#oo#oo#oo#oo#',
+  '#ooooo#ooooo#',
+  '#ooo#####ooo#',
+  '#oooo###oooo#',
+  '#ooooo#ooooo#',
+  '.###########.',
+];
+
+export function drawSprite(c, rows, x, y) {
+  const x0 = Math.round(x - (rows[0].length * PX) / 2);
+  const y0 = Math.round(y - (rows.length * PX) / 2);
+  rows.forEach((row, j) => [...row].forEach((ch, i) => {
+    if (ch === '.') return;
+    c.fillStyle = ch === '#' ? colors.ink : colors.paper;
+    c.fillRect(x0 + i * PX, y0 + j * PX, PX, PX);
+  }));
+}
 
 export function pixelSquare(c, x, y, size, fill) {
   const s = size;
@@ -316,16 +495,7 @@ function drawSelection(c) {
   if (E.tool) return;
   antLine(c, [h.top, h.knob], { closed: false });
   for (const [x, y] of h.cs) pixelSquare(c, x, y, 10, true);
-  const kx = Math.round(h.knob[0] - 4 * PX);
-  const ky = Math.round(h.knob[1] - 4 * PX);
-  KNOB.forEach((row, j) => {
-    const a = row.indexOf('#');
-    const b = row.lastIndexOf('#');
-    c.fillStyle = colors.paper;
-    c.fillRect(kx + a * PX, ky + j * PX, (b - a + 1) * PX, PX);
-    c.fillStyle = colors.ink;
-    [...row].forEach((ch, i) => ch === '#' && c.fillRect(kx + i * PX, ky + j * PX, PX, PX));
-  });
+  drawSprite(c, KNOB, ...h.knob);
 }
 
 // ---- gestures -----------------------------------------------------------------

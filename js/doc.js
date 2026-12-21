@@ -4,7 +4,10 @@
 //   { id, asset, name, w, h,        picture size in its own units (original pixels)
 //     x, y, s, r, fx, fy,           centre on the page, scale, rotation (radians), flips
 //     hidden, cuts, matte, clip }
-// cuts:  [{ mode: 'keep'|'remove', pts: [u0, v0, u1, v1, ...] }], u and v 0..1 across the picture
+// cuts:  [{ mode: 'keep'|'remove', shape, frame, pts: [u0, v0, u1, v1, ...] }], u and v 0..1
+//        across the picture. What shows: inside any keep shape, outside every remove
+//        shape. shape is rect|ellipse|free|poly; rect, ellipse and free have
+//        a frame [u0, v0, u1, v1, u3, v3] (three corners) that they are adjusted by.
 // matte: asset id of a subject mask (an alpha image the size of the picture), or null
 // clip:  { to: objectId, invert } shows the object only inside (or outside) another one
 import { uid } from './store.js';
@@ -94,12 +97,20 @@ function polyBox(pts) {
   return [Math.max(0, x0), Math.max(0, y0), Math.min(1, x1), Math.min(1, y1)];
 }
 
+// Inside any 'keep' shape (or there are none), and outside every 'remove' shape.
 export function insideCuts(o, u, v) {
+  let keeps = false;
+  let kept = false;
   for (const c of o.cuts) {
     const inside = inPoly(c.pts, u, v);
-    if ((c.mode === 'keep') !== inside) return false;
+    if (c.mode === 'remove') {
+      if (inside) return false;
+    } else {
+      keeps = true;
+      kept ||= inside;
+    }
   }
-  return true;
+  return !keeps || kept;
 }
 
 // Does a point on the page land on the visible part of the object?
@@ -111,9 +122,13 @@ export function hits(o, px, py) {
 
 // The visible part of the object, as [u0, v0, u1, v1].
 export function visibleBox(o) {
-  let box = solidBox(o);
-  for (const c of o.cuts) if (c.mode === 'keep') box = intersect(box, polyBox(c.pts));
-  return box;
+  let keep = null;
+  for (const c of o.cuts) {
+    if (c.mode === 'remove') continue;
+    const b = polyBox(c.pts);
+    keep = keep ? [Math.min(keep[0], b[0]), Math.min(keep[1], b[1]), Math.max(keep[2], b[2]), Math.max(keep[3], b[3])] : b;
+  }
+  return keep ? intersect(solidBox(o), keep) : solidBox(o);
 }
 
 // Corners of the visible part on the page, clockwise from top left.

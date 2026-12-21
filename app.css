@@ -45,7 +45,7 @@ svg.px { width: 32px; height: 32px; flex: none; display: block; }
   height: calc(var(--safe-t) + 34px); padding: var(--safe-t) calc(var(--safe-r) + 4px) 0 calc(var(--safe-l) + 4px);
   background: var(--menu); border-bottom: var(--line);
 }
-.menubar .m { display: flex; align-items: center; padding: 0 9px; font-weight: 700; white-space: nowrap; }
+.menubar .m { display: flex; align-items: center; padding: 0 8px; font-weight: 700; white-space: nowrap; }
 .menubar .m svg.px { width: 24px; height: 24px; }
 .menubar .m.open { background: var(--ink); color: var(--paper); }
 .menubar .spacer { flex: 1; }
@@ -95,7 +95,7 @@ svg.px { width: 32px; height: 32px; flex: none; display: block; }
 .window-body .foot { display: flex; justify-content: flex-end; align-items: center; gap: 12px; }
 .window-body .foot.split { justify-content: space-between; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.row.scroll { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: -4px -12px; padding: 4px 12px; }
+.row.scroll { position: relative; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: -4px -12px; padding: 4px 12px; }
 .row.scroll::-webkit-scrollbar { display: none; }
 .row.scroll .btn { flex: none; }
 .note { margin: 0; font-size: 16px; }
@@ -113,8 +113,10 @@ svg.px { width: 32px; height: 32px; flex: none; display: block; }
 .btn.danger { color: var(--cut); }
 [data-theme='classic'] .btn.danger, [data-theme='night'] .btn.danger { color: var(--ink); }
 .btn.danger:active { color: var(--paper); }
+.link:disabled { color: var(--grey); text-decoration: none; cursor: default; }
 .link { font-weight: 700; text-decoration: underline; text-decoration-thickness: var(--px); text-underline-offset: 3px; padding: 6px 2px; }
 
+.radio:disabled { color: var(--grey); cursor: default; }
 .radio, .check { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px 4px 0; font-weight: 400; }
 .radio svg.px, .check svg.px { width: 32px; height: 32px; margin: -4px 0; }
 .radios { display: flex; flex-wrap: wrap; gap: 4px 14px; }
@@ -151,6 +153,7 @@ svg.px { width: 32px; height: 32px; flex: none; display: block; }
   content: ''; position: absolute; left: 18px; bottom: -24px; width: 20px; height: 18px;
   background: var(--balloon-tail) 0 0 / 20px 18px no-repeat;
 }
+.board.rulers .hint { top: 32px; }
 .hint { top: 10px; left: 50%; transform: translateX(-50%); text-align: center; pointer-events: none; }
 .toast { position: fixed; z-index: 50; left: 50%; transform: translateX(-50%); bottom: calc(var(--safe-b) + 108px); text-align: center; }
 

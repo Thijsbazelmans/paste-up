@@ -14,7 +14,7 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const slug = (s) => String(s || 'page').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'page';
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const VERSION = '1.1';
+const VERSION = '1.2';
 
 let screen = 'projects';
 let doc = null; // the page being edited
@@ -54,7 +54,9 @@ function size(bytes) {
   return `${Math.max(1, Math.round(bytes / 1e3))}K`;
 }
 
-const radio = (on, label, data) => `<button class="radio" type="button" role="radio" aria-checked="${on}" ${data}>${on ? I.radioOn : I.radio}${label}</button>`;
+const inches = (n) => (n >= 1 ? `${n} inch` : `1/${Math.round(1 / n)} inch`);
+
+const radio = (on, label, data, off = false) => `<button class="radio" type="button" role="radio" aria-checked="${on}" ${data} ${off ? 'disabled' : ''}>${on ? I.radioOn : I.radio}${label}</button>`;
 const check = (on, label, data) => `<button class="check" type="button" role="checkbox" aria-checked="${on}" ${data}>${on ? I.checkOn : I.check}${label}</button>`;
 
 function windowHtml(title, body, { close = true } = {}) {
@@ -118,6 +120,14 @@ function menus() {
     { title: 'Page', items: [
       { label: 'Size and paper…', run: () => openSheet('page') },
       { label: 'Layers…', run: () => openSheet('layers') },
+    ] },
+    { title: 'View', items: [
+      { label: 'Rulers', checked: ed.guides.rulers, run: () => ed.setGuides({ rulers: !ed.guides.rulers }) },
+      { label: 'Grid', checked: ed.guides.grid, run: () => ed.setGuides({ grid: !ed.guides.grid }) },
+      '-',
+      { head: 'Grid every' },
+      ...ed.STEPS.map((st) => ({ label: inches(st), checked: ed.guides.step === st, run: () => ed.setGuides({ grid: true, step: st }) })),
+      '-',
       { label: 'Fit on screen', run: () => ed.fit() },
     ] },
   ];
@@ -594,11 +604,17 @@ $('#board').addEventListener('drop', (e) => {
 
 // ---- windows over the palette ----
 
+// Balloon help: it steps aside once a finger is on the board, and comes back
+// only when it has something new to say.
+let hintText = null;
 function hint(text) {
+  if (text === hintText) return;
+  hintText = text;
   const h = $('#hint');
   h.hidden = !text;
   h.textContent = text || '';
 }
+$('#stage').addEventListener('pointerdown', () => ($('#hint').hidden = true));
 
 function openSheet(name) {
   if (sheet === 'cut' || sheet === 'pick') ed.setTool(null);
@@ -614,6 +630,7 @@ function openSheet(name) {
         renderSheet();
       },
       onSubject: cutSubject,
+      onActive: () => sheet === 'cut' && renderSheet(),
     }));
   }
   if (name === 'export') out.file = null;
@@ -643,6 +660,8 @@ const done = (label = 'Done') => `<button class="btn default" type="button" data
 function renderSheet() {
   const s = $('#sheet');
   const o = ed.selected();
+  // the row of shapes keeps its place when the window is drawn again
+  const scrolled = s.dataset.tint === sheet ? s.querySelector('.row.scroll')?.scrollLeft || 0 : 0;
   s.dataset.tint = sheet;
   if (sheet === 'order') {
     const n = doc.objects.length;
@@ -657,20 +676,31 @@ function renderSheet() {
       <div class="foot split"><p class="note">${i === n - 1 ? 'On top of everything.' : i === 0 ? 'Under everything.' : `${plural(n - 1 - i, 'picture')} on top of it.`}</p>${done()}</div>`);
   } else if (sheet === 'cut') {
     const tool = ed.E.tool;
+    const ac = tool && tool.active >= 0 ? o.cuts[tool.active] : null;
+    const adjusting = cut.shape === 'adjust';
+    // drawing, the buttons say what the next shape does; adjusting, what the chosen cut does
+    const mode = adjusting ? ac?.mode : cut.mode;
     const cutsLeft = o.cuts.length || o.matte;
     s.innerHTML = windowHtml('Cut', `
       <div class="row scroll">${Object.entries(SHAPES).map(([k, v]) =>
-        `<button class="btn ${cut.shape === k ? 'on' : ''}" type="button" data-shape="${k}">${k === 'subject' ? I.subject : ''}${v.label}</button>`).join('')}</div>
-      <div class="radios" role="radiogroup" aria-label="What to cut">
-        ${radio(cut.mode === 'keep', 'Keep inside', 'data-mode="keep"')}
-        ${radio(cut.mode === 'remove', 'Cut away', 'data-mode="remove"')}
+        `<button class="btn ${cut.shape === k ? 'on' : ''}" type="button" data-shape="${k}">${k === 'subject' ? I.subject : k === 'adjust' ? I.arrow : ''}${v.label}</button>`).join('')}</div>
+      <div class="radios" role="radiogroup" aria-label="${adjusting ? 'What this cut does' : 'What to cut'}">
+        ${radio(mode === 'keep', 'Keep inside', 'data-mode="keep"', !mode)}
+        ${radio(mode === 'remove', 'Cut away', 'data-mode="remove"', !mode)}
       </div>
-      ${cut.shape === 'poly' && cut.points ? `<div class="row">
+      ${cut.shape === 'poly' ? `<div class="row">
         <button class="btn" type="button" data-close ${cut.points < 3 ? 'disabled' : ''}>Close the shape</button>
-        <button class="link" type="button" data-reset>Start over</button></div>` : ''}
-      <div class="foot split">${cutsLeft ? '<button class="btn danger" type="button" data-uncut>Remove all cuts</button>' : '<span></span>'}${done()}</div>`);
+        <button class="link" type="button" data-reset ${cut.points ? '' : 'disabled'}>Start over</button></div>` : ''}
+      <div class="foot split">${ac ? '<button class="btn danger" type="button" data-uncut-one>Delete this cut</button>'
+        : cutsLeft ? '<button class="btn danger" type="button" data-uncut>Remove all cuts</button>' : '<span></span>'}${done()}</div>`);
     if (tool) Object.assign(tool, { shape: cut.shape, mode: cut.mode });
-    hint(SHAPES[cut.shape].hint[cut.mode]);
+    hint(tool?.hint?.() || SHAPES[cut.shape].hint[cut.mode]);
+    const row = s.querySelector('.row.scroll');
+    const on = row.querySelector('.on');
+    row.scrollLeft = scrolled;
+    if (on && (on.offsetLeft < row.scrollLeft || on.offsetLeft + on.offsetWidth > row.scrollLeft + row.clientWidth)) {
+      row.scrollLeft = on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2;
+    }
   } else if (sheet === 'pick') {
     s.innerHTML = windowHtml('Clip to…', `<p class="note">Tap the picture to clip this one to.</p><div class="foot">${done('Cancel')}</div>`);
     hint('Tap the picture to clip this one to.');
@@ -735,9 +765,11 @@ $('#sheet').addEventListener('click', async (e) => {
     ed.E.tool?.reset();
     renderSheet();
   } else if (d.mode) {
-    cut.mode = d.mode;
+    if (cut.shape === 'adjust') ed.E.tool?.setActiveMode(d.mode);
+    else cut.mode = d.mode;
     renderSheet();
-  } else if ('uncut' in d) ed.clearCuts();
+  } else if ('uncutOne' in d) ed.E.tool?.removeActive();
+  else if ('uncut' in d) ed.clearCuts();
   else if ('close' in d) ed.E.tool?.close();
   else if ('reset' in d) ed.E.tool?.reset();
   else if (d.inv) ed.setClip(o.clip.to, d.inv === '1');
