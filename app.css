@@ -172,7 +172,7 @@ svg.px { width: 32px; height: 32px; flex: none; display: block; }
 
 /* the tool palette */
 .palette {
-  display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: var(--px); flex: none;
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); gap: var(--px); flex: none;
   background: var(--ink); border-top: var(--line); padding: 0 0 0 0;
 }
 .tool {
@@ -194,6 +194,24 @@ svg.px { width: 32px; height: 32px; flex: none; display: block; }
 .sheet[data-tint='page'] { --tint: var(--tint-page); }
 .sheet[data-tint='order'] { --tint: var(--tint-order); }
 .sheet[data-tint='export'] { --tint: var(--tint-export); }
+.sheet[data-tint='look'] { --tint: var(--tint-look); }
+.sheet[data-tint='text'] { --tint: var(--tint-text); }
+
+/* Look and Text: a caption, then its choices */
+.group { display: grid; grid-template-columns: 64px 1fr; align-items: center; gap: 0 4px; }
+.group .cap { font-weight: 700; }
+.group .row { gap: 10px; padding: 2px 0; }
+.text-controls { display: flex; flex-direction: column; gap: 12px; }
+.words {
+  font: inherit; font-size: 18px; line-height: 1.3; color: var(--ink); background: var(--paper);
+  border: var(--line); box-shadow: var(--drop); border-radius: 0; padding: 6px 8px; resize: none; width: 100%;
+  -webkit-appearance: none; appearance: none;
+}
+.words:focus { outline: var(--px) solid var(--ink); outline-offset: 2px; }
+.btn.face { font-size: 17px; }
+.btn.bold { font-weight: 700; margin-left: auto; }
+.thumb.text { width: 40px; height: 40px; display: grid; place-items: center; border: var(--line); background: #fff; color: #000; flex: none; }
+.thumb.text svg.px { width: 32px; height: 32px; }
 .sheet .box { background: var(--tint, var(--face)); box-shadow: 0 0 0 4px var(--tint, var(--face)); }
 
 .sizes { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
@@ -219,8 +237,10 @@ svg.px { width: 32px; height: 32px; flex: none; display: block; }
 .layer .label { flex: 1; min-width: 0; display: flex; flex-direction: column; cursor: pointer; }
 .layer .label b { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .layer .label small { font-size: 14px; }
-.layer .eye { padding: 4px; }
-.layer .eye svg.px { width: 28px; height: 28px; }
+.layer .eye, .layer .chain { padding: 4px; }
+.layer .eye svg.px, .layer .chain svg.px { width: 28px; height: 28px; }
+.layer .chain:not(.on) { color: var(--grey); }
+.layer.on .chain:not(.on) { color: var(--paper); }
 .layer.hidden-obj img, .layer.hidden-obj .label { opacity: 0.5; }
 
 .result { display: flex; gap: 14px; align-items: center; }

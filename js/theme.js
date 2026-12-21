@@ -3,7 +3,7 @@
 // like an old Mac at double size.
 export const PX = 2;
 
-const pastels = { mint: '#93f0d6', yellow: '#fbf08b', salmon: '#f8887c', lavender: '#ab9ef3', sky: '#b6ecf8' };
+const pastels = { mint: '#93f0d6', yellow: '#fbf08b', salmon: '#f8887c', lavender: '#ab9ef3', sky: '#b6ecf8', pink: '#f6b4de', peach: '#ffcf9a' };
 
 export const THEMES = {
   lagoon: {
@@ -11,7 +11,7 @@ export const THEMES = {
     ink: '#000000', paper: '#ffffff', grey: '#7a7a7a',
     desk: '#2aa3c0', deskInk: '#13586b', pattern: 'scales',
     face: '#ffffff', menu: '#ffffff', balloon: pastels.yellow, cut: '#d4202f', highlight: '#000000', grid: '#1b93b3',
-    tint: { cut: pastels.salmon, clip: pastels.lavender, pick: pastels.lavender, layers: pastels.sky, page: pastels.mint, order: pastels.yellow, export: pastels.mint, dialog: pastels.sky, finder: '#ffffff' },
+    tint: { cut: pastels.salmon, clip: pastels.lavender, pick: pastels.lavender, layers: pastels.sky, page: pastels.mint, order: pastels.yellow, export: pastels.mint, dialog: pastels.sky, look: pastels.pink, text: pastels.peach, finder: '#ffffff' },
   },
   classic: {
     label: '1-bit',
@@ -145,7 +145,7 @@ export function applyTheme(name) {
   set('balloon', t.balloon);
   set('cut', t.cut);
   set('highlight', t.highlight);
-  for (const k of ['cut', 'clip', 'pick', 'layers', 'page', 'order', 'export', 'dialog', 'finder']) set(`tint-${k}`, t.tint[k] || t.face);
+  for (const k of ['cut', 'clip', 'pick', 'layers', 'page', 'order', 'export', 'dialog', 'look', 'text', 'finder']) set(`tint-${k}`, t.tint[k] || t.face);
   set('pattern', patternUrl(t));
   set('btn', buttonUrl(t.ink, t.bevel ? t.face : t.paper, t.bevel));
   set('btn-on', buttonUrl(t.ink, t.ink));

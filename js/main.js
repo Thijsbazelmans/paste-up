@@ -6,7 +6,9 @@ import { importBlob, toBlob, release, tex, ready } from './images.js';
 import * as ed from './editor.js';
 import { cutTool, pickTool, SHAPES } from './cut.js';
 import { newProject, PAGES, BACKGROUNDS, byId } from './doc.js';
-import { renderPage } from './render.js';
+import { renderPage, BLENDS } from './render.js';
+import { FONTS, INKS, STRIPS } from './text.js';
+import { TONES, EDGES, SHADOWS } from './effects.js';
 import { findSubject, newMatte, isLoaded } from './subject.js';
 import { THEMES, applyTheme, startTheme, theme, onTheme } from './theme.js';
 
@@ -14,7 +16,7 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const slug = (s) => String(s || 'page').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'page';
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const VERSION = '1.2';
+const VERSION = '1.3';
 
 let screen = 'projects';
 let doc = null; // the page being edited
@@ -105,6 +107,7 @@ function menus() {
       '-',
       { label: 'Add pictures…', run: () => $('#picker').click() },
       { label: 'Paste', key: '⌘V', run: pasteFromClipboard },
+      { label: 'Add text', run: addText },
       '-',
       { label: 'Save as picture…', run: () => openSheet('export') },
       { label: 'Save as a file…', run: () => fileDialog(doc) },
@@ -116,6 +119,9 @@ function menus() {
       { label: 'Duplicate', key: '⌘D', disabled: !o, run: () => ed.duplicate() },
       { label: 'Delete', key: '⌫', disabled: !o, run: () => ed.remove() },
       { label: 'Deselect', disabled: !o, run: () => ed.select(null) },
+      '-',
+      ...(o?.type === 'text' ? [{ label: 'Edit text…', run: () => openSheet('text') }] : []),
+      { label: 'Look…', disabled: !o, run: () => openSheet('look') },
     ] },
     { title: 'Page', items: [
       { label: 'Size and paper…', run: () => openSheet('page') },
@@ -362,7 +368,7 @@ const asDataUrl = (blob) => new Promise((resolve, reject) => {
 async function packProject(p) {
   const ids = new Set();
   for (const o of p.objects) {
-    ids.add(o.asset);
+    if (o.asset) ids.add(o.asset);
     if (o.matte) ids.add(o.matte);
   }
   const parts = [`{"format":"paste-up","version":1,"project":${JSON.stringify(p)},"assets":{`];
@@ -486,6 +492,7 @@ document.addEventListener('visibilitychange', () => {
 
 ed.mount($('#board'), $('#stage'), {
   select: () => refresh(),
+  doubleTap: (o) => o?.type === 'text' && openSheet('text', { focus: true }),
   change: () => {
     scheduleSave();
     refresh();
@@ -505,14 +512,19 @@ $('#title').addEventListener('click', async () => {
 });
 
 let toolsFor = '';
+function toolKey() {
+  const o = ed.selected();
+  return o ? (o.type === 'text' ? 'text' : 'object') : 'page';
+}
 function refresh() {
   if (!doc) return;
   const o = ed.selected();
   renderMenubar();
   $('#empty').hidden = doc.objects.length > 0 || Boolean(sheet);
-  if (!o && ['order', 'cut', 'clip', 'pick'].includes(sheet)) closeSheet();
-  else if (['layers', 'order', 'clip', 'cut', 'page'].includes(sheet)) renderSheet();
-  const key = o ? 'object' : 'page';
+  if (!o && ['order', 'cut', 'clip', 'pick', 'look', 'text'].includes(sheet)) closeSheet();
+  else if (sheet === 'text' && o.type !== 'text') closeSheet();
+  else if (['layers', 'order', 'clip', 'cut', 'page', 'look', 'text'].includes(sheet)) renderSheet();
+  const key = toolKey();
   if (key !== toolsFor) renderTools(key);
 }
 
@@ -520,10 +532,12 @@ const TOOLS = {
   page: [
     ['add', 'Add', () => $('#picker').click()],
     ['paste', 'Paste', () => pasteFromClipboard()],
+    ['text', 'Text', () => addText()],
     ['page', 'Page', () => openSheet('page')],
     ['layers', 'Layers', () => openSheet('layers')],
   ],
   object: [
+    ['look', 'Look', () => openSheet('look')],
     ['flipX', 'Flip ↔', () => ed.flip('x')],
     ['flipY', 'Flip ↕', () => ed.flip('y')],
     ['order', 'Order', () => openSheet('order')],
@@ -533,6 +547,14 @@ const TOOLS = {
     ['remove', 'Delete', () => ed.remove(), 'danger'],
   ],
 };
+// a text layer has its words where a picture has its look; the look is a tap further
+TOOLS.text = [['text', 'Text', () => openSheet('text')], ...TOOLS.object.slice(1)];
+
+function addText() {
+  if (!doc) return;
+  ed.addText();
+  openSheet('text', { focus: true });
+}
 
 function renderTools(key) {
   toolsFor = key;
@@ -616,8 +638,9 @@ function hint(text) {
 }
 $('#stage').addEventListener('pointerdown', () => ($('#hint').hidden = true));
 
-function openSheet(name) {
+function openSheet(name, { focus = false } = {}) {
   if (sheet === 'cut' || sheet === 'pick') ed.setTool(null);
+  if (name === 'cut' && ed.selected()?.type === 'text' && cut.shape === 'subject') cut.shape = 'rect';
   sheet = name;
   hint(null);
   if (name === 'cut') {
@@ -638,10 +661,16 @@ function openSheet(name) {
   $('#sheet').hidden = false;
   $('#empty').hidden = true;
   renderSheet();
+  const box = $('#textBox');
+  if (focus && box) {
+    box.focus();
+    box.select();
+  }
 }
 
 function closeSheet() {
   if (!sheet) return;
+  if (sheet === 'text') ed.settleText();
   sheet = null;
   ed.setTool(null);
   hint(null);
@@ -651,11 +680,43 @@ function closeSheet() {
   out.url = null;
   if (doc) {
     $('#empty').hidden = doc.objects.length > 0;
-    renderTools(ed.selected() ? 'object' : 'page');
+    renderTools(toolKey());
   }
 }
 
 const done = (label = 'Done') => `<button class="btn default" type="button" data-done>${label}</button>`;
+
+// "Blend: (•) Normal ( ) Multiply ( ) Screen", as in an old dialog box
+const group = (label, body, radios = true) =>
+  `<div class="group" ${radios ? `role="radiogroup" aria-label="${label}"` : ''}><span class="cap">${label}</span><div class="${radios ? 'radios' : 'row'}">${body}</div></div>`;
+const choices = (o, key, list) => list.map((x) =>
+  radio((o[key] || null) === x.id, x.label, `data-look="${key}" data-v="${x.id || ''}"`)).join('');
+const swatches = (list, key, on, what) => list.map((x) =>
+  `<button class="swatch ${x.color ? '' : 'none'} ${on === x.id ? 'on' : ''}" type="button" data-${key}="${x.id}" title="${x.label}" aria-label="${x.label} ${what}" style="${x.color ? `background:${x.color}` : ''}"></button>`).join('');
+
+function lookNote(o) {
+  if (o.blend === 'multiply') return 'White lets through what is under it.';
+  if (o.blend === 'screen') return 'Black lets through what is under it.';
+  if (o.edge === 'torn') return 'Torn out, with a paper margin.';
+  if (o.edge) return 'Cut out with a paper margin.';
+  if (o.shadow) return 'Lifted off the page a little.';
+  return '';
+}
+
+const ALIGN = { left: 'Left', center: 'Middle', right: 'Right' };
+let textFor = null; // the text layer the Text window was drawn for
+
+function textControls(o) {
+  return `
+    <div class="row scroll">${Object.entries(FONTS).map(([k, f]) =>
+      `<button class="btn face ${o.font === k ? 'on' : ''}" type="button" data-font="${k}" style="font-family:${esc(f.family)}">${f.label}</button>`).join('')}</div>
+    ${group('Ink', swatches(INKS, 'ink', o.ink, 'ink'), false)}
+    ${group('Strip', swatches(STRIPS, 'strip', o.strip, 'strip of paper'), false)}
+    <div class="row" role="group" aria-label="Alignment and weight">${Object.entries(ALIGN).map(([k, v]) =>
+      `<button class="btn ${o.align === k ? 'on' : ''}" type="button" data-align="${k}" aria-pressed="${o.align === k}">${v}</button>`).join('')}
+      <button class="btn bold ${o.bold ? 'on' : ''}" type="button" data-bold aria-pressed="${Boolean(o.bold)}">Bold</button></div>
+    <div class="foot split"><button class="btn" type="button" data-sheet="look">${I.look}Look…</button>${done()}</div>`;
+}
 
 function renderSheet() {
   const s = $('#sheet');
@@ -682,7 +743,7 @@ function renderSheet() {
     const mode = adjusting ? ac?.mode : cut.mode;
     const cutsLeft = o.cuts.length || o.matte;
     s.innerHTML = windowHtml('Cut', `
-      <div class="row scroll">${Object.entries(SHAPES).map(([k, v]) =>
+      <div class="row scroll">${Object.entries(SHAPES).filter(([k]) => k !== 'subject' || o.type !== 'text').map(([k, v]) =>
         `<button class="btn ${cut.shape === k ? 'on' : ''}" type="button" data-shape="${k}">${k === 'subject' ? I.subject : k === 'adjust' ? I.arrow : ''}${v.label}</button>`).join('')}</div>
       <div class="radios" role="radiogroup" aria-label="${adjusting ? 'What this cut does' : 'What to cut'}">
         ${radio(mode === 'keep', 'Keep inside', 'data-mode="keep"', !mode)}
@@ -701,6 +762,28 @@ function renderSheet() {
     if (on && (on.offsetLeft < row.scrollLeft || on.offsetLeft + on.offsetWidth > row.scrollLeft + row.clientWidth)) {
       row.scrollLeft = on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2;
     }
+  } else if (sheet === 'look') {
+    const text = o.type === 'text';
+    s.innerHTML = windowHtml('Look', `
+      ${text ? '' : group('Tone', choices(o, 'tone', TONES))}
+      ${group('Blend', choices(o, 'blend', BLENDS))}
+      ${group('Edge', choices(o, 'edge', EDGES))}
+      ${group('Shadow', choices(o, 'shadow', SHADOWS))}
+      <div class="foot split">${text ? `<button class="btn" type="button" data-sheet="text">${I.text}Text…</button>` : `<p class="note">${lookNote(o)}</p>`}${done()}</div>`);
+  } else if (sheet === 'text') {
+    // the words stay put while the rest is drawn again, so typing is never interrupted
+    const box = s.querySelector('#textBox');
+    if (box && textFor === o.id) {
+      if (document.activeElement !== box && box.value !== o.text) box.value = o.text;
+      s.querySelector('.text-controls').innerHTML = textControls(o);
+    } else {
+      textFor = o.id;
+      s.innerHTML = windowHtml('Text', `
+        <textarea id="textBox" class="words" rows="2" aria-label="The text" autocomplete="off" autocapitalize="sentences" spellcheck="false">${esc(o.text)}</textarea>
+        <div class="text-controls">${textControls(o)}</div>`);
+    }
+    const row = s.querySelector('.row.scroll');
+    row.scrollLeft = scrolled;
   } else if (sheet === 'pick') {
     s.innerHTML = windowHtml('Clip to…', `<p class="note">Tap the picture to clip this one to.</p><div class="foot">${done('Cancel')}</div>`);
     hint('Tap the picture to clip this one to.');
@@ -727,16 +810,22 @@ function renderSheet() {
       <div class="foot split"><p class="note">${esc(BACKGROUNDS.find((b) => b.id === doc.page.bg)?.label || '')} paper</p>${done()}</div>`);
   } else if (sheet === 'layers') {
     const rows = [...doc.objects].reverse();
+    const linked = rows.filter((q) => q.link).length;
     s.innerHTML = windowHtml('Layers', `${rows.length ? `<ul class="layers">${rows.map((q) => {
       const t = q.clip && byId(doc, q.clip.to);
-      const what = t ? `Clipped to ${esc(t.name)}` : q.cuts.length || q.matte ? 'Cut' : q.hidden ? 'Hidden' : '';
+      const blend = q.blend && BLENDS.find((b) => b.id === q.blend)?.label;
+      const what = [t ? `Clipped to ${esc(t.name)}` : q.cuts.length || q.matte ? 'Cut' : q.hidden ? 'Hidden' : '', blend]
+        .filter(Boolean).join(', ');
       return `<li class="layer ${q.id === ed.E.sel ? 'on' : ''} ${q.hidden ? 'hidden-obj' : ''}" data-id="${q.id}">
         <span class="grip" aria-label="Drag to reorder">${I.grip}</span>
-        <img alt="" src="${tex(q.asset)?.img.src || ''}">
+        ${q.type === 'text' ? `<span class="thumb text">${I.text}</span>` : `<img alt="" src="${tex(q.asset)?.img.src || ''}">`}
         <span class="label" data-pick><b>${esc(q.name)}</b>${what ? `<small>${what}</small>` : ''}</span>
+        <button class="chain ${q.link ? 'on' : ''}" type="button" data-link aria-pressed="${Boolean(q.link)}" aria-label="Link ${esc(q.name)}">${q.link ? I.link : I.unlink}</button>
         <button class="eye" type="button" data-eye aria-label="${q.hidden ? 'Show' : 'Hide'} ${esc(q.name)}">${q.hidden ? I.eyeOff : I.eye}</button>
       </li>`;
-    }).join('')}</ul>` : '<p class="note">No pictures on this page yet.</p>'}<div class="foot">${done()}</div>`);
+    }).join('')}</ul>` : '<p class="note">No pictures on this page yet.</p>'}
+      <div class="foot split">${linked > 1 ? `<button class="link" type="button" data-unlink-all>Unlink all</button>`
+        : `<p class="note">${linked ? 'Link one more to move them as one.' : rows.length > 1 ? 'Linked layers move, scale and turn as one.' : ''}</p>`}${done()}</div>`);
   } else if (sheet === 'export') {
     const { w, h } = doc.page;
     const px = `${Math.round(w * out.scale)} × ${Math.round(h * out.scale)} pixels`;
@@ -759,6 +848,13 @@ $('#sheet').addEventListener('click', async (e) => {
   const d = t.dataset;
   const o = ed.selected();
   if ('done' in d) closeSheet();
+  else if (d.look) ed.setLook({ [d.look]: d.v || null });
+  else if (d.sheet) openSheet(d.sheet);
+  else if (d.font) ed.setText({ font: d.font });
+  else if (d.ink) ed.setText({ ink: d.ink });
+  else if (d.strip) ed.setText({ strip: d.strip });
+  else if (d.align) ed.setText({ align: d.align });
+  else if ('bold' in d) ed.setText({ bold: !o.bold });
   else if (d.order) ed.order(d.order);
   else if (d.shape) {
     cut.shape = d.shape;
@@ -782,6 +878,10 @@ $('#sheet').addEventListener('click', async (e) => {
   } else if ('repick' in d) startPick();
   else if (d.size) ed.setPage(d.size);
   else if (d.bg) ed.setBackground(d.bg);
+  else if ('link' in d) {
+    const id = t.closest('[data-id]').dataset.id;
+    ed.setLink(id, !byId(doc, id).link);
+  } else if ('unlinkAll' in d) ed.unlinkAll();
   else if ('eye' in d) {
     const id = t.closest('[data-id]').dataset.id;
     ed.setHidden(id, !byId(doc, id).hidden);
@@ -796,6 +896,18 @@ $('#sheet').addEventListener('click', async (e) => {
   } else if ('make' in d) makePicture();
   else if ('share' in d) deliver(out.file);
   else if ('download' in d) download(out.file);
+});
+
+// typing goes straight onto the page
+$('#sheet').addEventListener('input', (e) => {
+  if (e.target.id === 'textBox') ed.setText({ text: e.target.value }, { typing: true });
+});
+$('#sheet').addEventListener('change', (e) => {
+  if (e.target.id === 'textBox') ed.settleText();
+});
+// a touch on the board puts the keyboard away, so the page can be seen
+$('#stage').addEventListener('pointerdown', () => {
+  if (document.activeElement?.id === 'textBox') document.activeElement.blur();
 });
 
 // tapping a layer's name selects it

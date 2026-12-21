@@ -4,8 +4,10 @@
 // One finger: tap to select, drag an object to move it, drag empty board to pan.
 // Two fingers: on the selected object, pinch and turn it; elsewhere, zoom the view.
 // Corner handles scale, the knob above turns. A tool (cut, pick) takes over one finger.
-import { objectTexture, whenReady, tex } from './images.js';
-import { drawObjects, paint } from './render.js';
+import { whenReady } from './images.js';
+import { drawObjects, paint, textureFor } from './render.js';
+import { newText, layoutText, forgetText, whenFontsLoad } from './text.js';
+import { clearEdges } from './effects.js';
 import { bgColor, corners, centre, topAt, byId, transformed, hits, newObject, PAGES } from './doc.js';
 import * as history from './history.js';
 import { uid } from './store.js';
@@ -13,6 +15,7 @@ import { theme, onTheme, deskCanvas, PX } from './theme.js';
 
 export const E = { doc: null, view: { z: 1, x: 0, y: 0 }, sel: null, tool: null, W: 0, H: 0, dpr: 1 };
 let board, stage, ctx, over, octx;
+const edges = new Map(); // paper edges and shadows, by layer
 let on = {};
 export const colors = {};
 let needsFit = false;
@@ -31,6 +34,10 @@ export function mount(boardEl, stageEl, handlers) {
   board.classList.toggle('rulers', guides.rulers);
   on = handlers;
   readColors();
+  whenFontsLoad(() => {
+    forgetText();
+    requestDraw();
+  });
   onTheme(() => {
     readColors();
     checker = veil = null;
@@ -65,6 +72,9 @@ export function open(doc) {
 }
 
 export function close() {
+  settleText();
+  clearEdges(edges);
+  forgetText();
   E.doc = null;
   E.sel = null;
   E.tool = null;
@@ -172,16 +182,23 @@ function draw() {
   ctx.imageSmoothingQuality = 'high';
   const o = selected();
   // while cutting, the parts already cut away show as a ghost
+  const zoom = v.z * dpr; // canvas pixels to a page pixel
   if (o && E.tool?.ghost && !o.hidden) {
-    const t = tex(o.asset);
+    const t = textureFor(o, o.s * zoom);
     if (t) {
       ctx.setTransform(...base);
       ctx.globalAlpha = 0.28;
-      paint(ctx, { ...o, cuts: [] }, t.img);
+      paint(ctx, { ...o, cuts: [] }, t);
       ctx.globalAlpha = 1;
     }
   }
-  drawObjects(ctx, doc, base, objectTexture);
+  drawObjects(ctx, doc, base, (q) => textureFor(q, q.s * zoom), {
+    px: zoom,
+    cache: edges,
+    // while a finger is down, edges are not worked out again; while cutting, they are left off
+    live: pointers.size > 0,
+    plain: E.tool?.ghost ? E.sel : null,
+  });
 
   // whatever hangs off the page sinks into the desktop
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -485,14 +502,38 @@ export function pixelSquare(c, x, y, size, fill) {
   }
 }
 
+// A chain on a tag, under each linked layer while one of them is selected.
+const CHAIN = [
+  '###############',
+  '#ooooooooooooo#',
+  '#oo###ooo###oo#',
+  '#o#ooo#o#ooo#o#',
+  '#o#oo#####oo#o#',
+  '#o#ooo#o#ooo#o#',
+  '#oo###ooo###oo#',
+  '#ooooooooooooo#',
+  '###############',
+];
+function chainTag(c, q) {
+  const h = handles(q);
+  const bottom = mid(h.cs[2], h.cs[3]);
+  const dx = bottom[0] - h.ctr[0];
+  const dy = bottom[1] - h.ctr[1];
+  const len = Math.hypot(dx, dy) || 1;
+  drawSprite(c, CHAIN, bottom[0] + (dx / len) * 18, bottom[1] + (dy / len) * 18);
+}
+
 function drawSelection(c) {
   const o = selected();
   if (!o) return;
   const target = o.clip && byId(E.doc, o.clip.to);
   if (target) antLine(c, corners(target).map(toScreen), { dash: 2 });
+  const linked = E.tool ? [] : linkedWith(o).filter((q) => !q.hidden);
+  for (const q of linked) antLine(c, corners(q).map(toScreen), { dash: 8 });
   const h = handles(o);
   antLine(c, h.cs);
   if (E.tool) return;
+  if (o.link) for (const q of [o, ...linked]) chainTag(c, q);
   antLine(c, [h.top, h.knob], { closed: false });
   for (const [x, y] of h.cs) pixelSquare(c, x, y, 10, true);
   drawSprite(c, KNOB, ...h.knob);
@@ -511,6 +552,17 @@ function at(e) {
 }
 
 const snapshot = (o) => ({ x: o.x, y: o.y, s: o.s, r: o.r });
+
+// Layers with the link on move, scale and turn as one; everything else stays per layer.
+export const linkedWith = (o) => (o?.link && E.doc ? E.doc.objects.filter((q) => q.link && q !== o) : []);
+const grab = (o) => [o, ...linkedWith(o)].map((q) => [q, snapshot(q)]);
+
+// The same move for every layer in hand: scaled by k and turned by da around p0,
+// which then lands on p1.
+function apply(k, da, p0, p1) {
+  for (const [q, q0] of g.moving) Object.assign(q, transformed(q0, k, da, p0, p1));
+  changed = true;
+}
 
 // Rotation clicks onto square angles when it comes close.
 function snapTurn(r0, da) {
@@ -553,14 +605,16 @@ function startOne(p) {
   if (h) {
     const pivot = centre(o);
     const ps = toScreen(pivot);
-    Object.assign(g, { type: h, o0: snapshot(o), pivot, ps, d0: Math.max(1, dist(p, ps)), a0: angle(ps, p) });
+    Object.assign(g, { type: h, o0: snapshot(o), moving: grab(o), pivot, ps, d0: Math.max(1, dist(p, ps)), a0: angle(ps, p) });
     return;
   }
   // the selected object can be dragged wherever it shows, even under others
   const hit = o && hits(o, ...page) ? o : topAt(E.doc, ...page);
   if (hit) {
+    const again = hit.id === E.sel && performance.now() - lastTap.t < 400 && dist(p, lastTap.p) < 30;
     select(hit.id);
-    Object.assign(g, { type: 'move', o0: snapshot(hit) });
+    lastTap = { t: again ? 0 : performance.now(), p };
+    Object.assign(g, { type: 'move', o0: snapshot(hit), moving: grab(hit), again });
     return;
   }
   Object.assign(g, { type: 'pan', v0: { ...E.view } });
@@ -573,7 +627,7 @@ function startTwo() {
   const o = selected();
   const onObject = !E.tool && o && g && ['move', 'scale', 'rotate'].includes(g.type);
   g = { type: onObject ? 'pinch-object' : 'pinch-view', moved: true, c0, d0: Math.max(10, dist(a, b)), a0: angle(a, b), p0: toPage(c0), v0: { ...E.view } };
-  if (onObject) g.o0 = snapshot(o);
+  if (onObject) Object.assign(g, { o0: snapshot(o), moving: grab(o) });
 }
 
 function move(e) {
@@ -599,19 +653,15 @@ function move(e) {
       break;
     case 'move':
       if (!g.moved || !o) break;
-      o.x = g.o0.x + (p[0] - g.start[0]) / E.view.z;
-      o.y = g.o0.y + (p[1] - g.start[1]) / E.view.z;
-      changed = true;
+      apply(1, 0, [0, 0], [(p[0] - g.start[0]) / E.view.z, (p[1] - g.start[1]) / E.view.z]);
       break;
     case 'scale':
       if (!o) break;
-      Object.assign(o, transformed(g.o0, Math.max(0.02, dist(p, g.ps) / g.d0), 0, g.pivot, g.pivot));
-      changed = true;
+      apply(Math.max(0.02, dist(p, g.ps) / g.d0), 0, g.pivot, g.pivot);
       break;
     case 'rotate':
       if (!o) break;
-      Object.assign(o, transformed(g.o0, 1, snapTurn(g.o0.r, angle(g.ps, p) - g.a0), g.pivot, g.pivot));
-      changed = true;
+      apply(1, snapTurn(g.o0.r, angle(g.ps, p) - g.a0), g.pivot, g.pivot);
       break;
   }
   requestDraw();
@@ -624,9 +674,7 @@ function twoMove() {
   if (g.type === 'pinch-object') {
     const o = selected();
     if (!o) return;
-    const da = snapTurn(g.o0.r, angle(a, b) - g.a0);
-    Object.assign(o, transformed(g.o0, k, da, g.p0, toPage(c)));
-    changed = true;
+    apply(k, snapTurn(g.o0.r, angle(a, b) - g.a0), g.p0, toPage(c));
   } else if (g.type === 'pinch-view') {
     const z = clampZoom(g.v0.z * k);
     E.view = { z, x: c[0] - g.p0[0] * z, y: c[1] - g.p0[1] * z };
@@ -645,7 +693,7 @@ function up(e) {
         // carry on with the finger that stays
         const rest = [...pointers.values()][0];
         const o = selected();
-        if (g.type === 'pinch-object' && o) g = { type: 'move', start: rest, moved: true, o0: snapshot(o) };
+        if (g.type === 'pinch-object' && o) g = { type: 'move', start: rest, moved: true, o0: snapshot(o), moving: grab(o) };
         else if (E.tool) g = { type: 'idle', start: rest, moved: true };
         else g = { type: 'pan', start: rest, moved: true, v0: { ...E.view } };
       }
@@ -653,6 +701,7 @@ function up(e) {
       if (g.type === 'tool' && e.type === 'pointerup') E.tool.up?.(toPage(p), p, g.moved);
       else if (g.type === 'tool') E.tool.cancel?.();
       else if (g.type === 'pan' && !g.moved && e.type === 'pointerup') tapEmpty(p);
+      else if (g.type === 'move' && g.again && !g.moved && e.type === 'pointerup') on.doubleTap?.(selected());
     }
   }
   if (pointers.size === 0) {
@@ -790,6 +839,7 @@ export function duplicate() {
   if (!o) return;
   const c = structuredClone(o);
   c.id = uid();
+  delete c.link;
   c.x += E.doc.page.w * 0.03;
   c.y += E.doc.page.w * 0.03;
   E.doc.objects.splice(E.doc.objects.indexOf(o) + 1, 0, c);
@@ -894,18 +944,81 @@ function afterHistory() {
 }
 
 export function undo() {
+  settleText();
   if (history.undo(E.doc)) afterHistory();
 }
 
 export function redo() {
+  settleText();
   if (history.redo(E.doc)) afterHistory();
+}
+
+// ---- text and looks ----
+
+export function addText() {
+  const o = newText(viewCentre(), E.doc.page);
+  o.id = uid();
+  E.doc.objects.push(o);
+  E.sel = o.id;
+  commit();
+  return o;
+}
+
+// Typing changes the text at once; it goes into the history a moment after the last key.
+let textTimer = null;
+export function setText(patch, { typing = false } = {}) {
+  const o = selected();
+  if (o?.type !== 'text') return;
+  Object.assign(o, patch);
+  layoutText(o);
+  if (!typing) {
+    settleText();
+    commit();
+    return;
+  }
+  requestDraw();
+  clearTimeout(textTimer);
+  textTimer = setTimeout(settleText, 700);
+}
+
+export function settleText() {
+  if (textTimer === null) return;
+  clearTimeout(textTimer);
+  textTimer = null;
+  commit();
+}
+
+// Tone, blend, edge and shadow. null is the plain choice, and is left out.
+export function setLook(patch) {
+  const o = selected();
+  if (!o) return;
+  for (const [k, v] of Object.entries(patch)) {
+    if (v) o[k] = v;
+    else delete o[k];
+  }
+  commit();
 }
 
 export function nudge(dx, dy) {
   const o = selected();
   if (!o) return;
-  o.x += dx / E.view.z;
-  o.y += dy / E.view.z;
+  for (const q of [o, ...linkedWith(o)]) {
+    q.x += dx / E.view.z;
+    q.y += dy / E.view.z;
+  }
+  commit();
+}
+
+export function setLink(id, on) {
+  const o = byId(E.doc, id);
+  if (!o) return;
+  if (on) o.link = true;
+  else delete o.link;
+  commit();
+}
+
+export function unlinkAll() {
+  for (const o of E.doc.objects) delete o.link;
   commit();
 }
 

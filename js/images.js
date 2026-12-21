@@ -167,6 +167,8 @@ export function objectTexture(o) {
 
 // Is the object's picture solid at (u, v), 0..1 across the picture?
 export function solidAt(o, u, v) {
+  // text is easiest to catch by its whole box
+  if (o.type === 'text') return true;
   const t = tex(o.asset);
   if (!t) return true;
   if (alphaAt(t.alpha, u, v) < 24) return false;
@@ -179,6 +181,7 @@ export function solidAt(o, u, v) {
 
 // The part of the picture that has anything in it, 0..1.
 export function solidBox(o) {
+  if (o.type === 'text') return [0, 0, 1, 1];
   const t = tex(o.asset);
   let box = t?.abox || [0, 0, 1, 1];
   if (o.matte) {

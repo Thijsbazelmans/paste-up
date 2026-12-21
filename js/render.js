@@ -1,74 +1,91 @@
 // Drawing objects: cuts are canvas clips, a clip to another object is a
-// composite on a scratch canvas. Used on screen, for thumbnails and for export.
+// composite on a scratch canvas, and a layer's look (tone, blend, edges) is
+// applied here. Used on screen, for thumbnails and for export.
 import { objectTexture, canvas, release, loadImage, freeImage, ready, tex } from './images.js';
 import { byId, bgColor } from './doc.js';
 import { assets } from './store.js';
+import { clipCuts } from './clips.js';
+import { textTexture, drawText } from './text.js';
+import { toneTexture, toneLut, applyTone, edgeLayers, clearEdges, shadowOf } from './effects.js';
 
-const paths = new WeakMap();
+export const BLENDS = [
+  { id: null, label: 'Normal', op: 'source-over' },
+  { id: 'multiply', label: 'Multiply', op: 'multiply' },
+  { id: 'screen', label: 'Screen', op: 'screen' },
+];
+const opOf = (o) => BLENDS.find((b) => b.id === o.blend)?.op || 'source-over';
 
-// One cut as a path in the object's own units. Every shape runs the same way round,
-// so the 'keep' shapes together fill as their union (nonzero); a 'remove' cut keeps
-// everything outside its shape: a big frame plus the shape, even-odd.
-function cutPath(o, c) {
-  const cached = paths.get(c);
-  if (cached && cached.w === o.w && cached.h === o.h) return cached.path;
-  const path = new Path2D();
-  if (c.mode === 'remove') path.rect(-o.w * 2, -o.h * 2, o.w * 4, o.h * 4);
-  const n = c.pts.length / 2;
-  let turn = 0;
-  for (let i = 0, j = n - 1; i < n; j = i++) turn += (c.pts[2 * j] - c.pts[2 * i]) * (c.pts[2 * j + 1] + c.pts[2 * i + 1]) * o.w * o.h;
-  const back = turn < 0;
-  for (let k = 0; k < n; k++) {
-    const i = back ? n - 1 - k : k;
-    const x = (c.pts[2 * i] - 0.5) * o.w;
-    const y = (c.pts[2 * i + 1] - 0.5) * o.h;
-    if (k) path.lineTo(x, y);
-    else path.moveTo(x, y);
-  }
-  path.closePath();
-  paths.set(c, { path, w: o.w, h: o.h });
-  return path;
+// What to draw for a layer on screen, at `need` pixels to its unit.
+export function textureFor(o, need = 1) {
+  const base = o.type === 'text' ? textTexture(o, need) : objectTexture(o);
+  return base && o.tone ? toneTexture(o, base) : base;
 }
 
-// What shows of a picture: everything inside any 'keep' shape (all of it when there
-// are none), minus everything inside any 'remove' shape.
-function clipCuts(ctx, o) {
-  const keeps = o.cuts.filter((c) => c.mode !== 'remove');
-  if (keeps.length === 1) ctx.clip(cutPath(o, keeps[0]));
-  else if (keeps.length) {
-    const all = new Path2D();
-    for (const c of keeps) all.addPath(cutPath(o, c));
-    ctx.clip(all, 'nonzero');
-  }
-  for (const c of o.cuts) if (c.mode === 'remove') ctx.clip(cutPath(o, c), 'evenodd');
+function place(ctx, o) {
+  ctx.translate(o.x, o.y);
+  ctx.rotate(o.r);
+  ctx.scale(o.s * (o.fx ? -1 : 1), o.s * (o.fy ? -1 : 1));
 }
 
 export function paint(ctx, o, img) {
   ctx.save();
-  ctx.translate(o.x, o.y);
-  ctx.rotate(o.r);
-  ctx.scale(o.s * (o.fx ? -1 : 1), o.s * (o.fy ? -1 : 1));
+  place(ctx, o);
   clipCuts(ctx, o);
   ctx.drawImage(img, -o.w / 2, -o.h / 2, o.w, o.h);
   ctx.restore();
 }
 
+// The layer with its shadow and paper margin under it. ctx is in page units.
+function paintLook(ctx, o, img, opts) {
+  const fx = (o.edge || o.shadow) && opts.plain !== o.id
+    ? edgeLayers(o, img, o.s * opts.px, opts)
+    : null;
+  if (fx) {
+    const rect = [-o.w / 2 - fx.pad, -o.h / 2 - fx.pad, fx.W / fx.k, fx.H / fx.k];
+    if (fx.shadow) {
+      // the light comes from the top left of the page, whichever way the layer turns
+      const sh = shadowOf(o);
+      ctx.save();
+      ctx.globalAlpha = sh.alpha;
+      ctx.translate(sh.dx, sh.dy);
+      place(ctx, o);
+      ctx.drawImage(fx.shadow, ...rect);
+      ctx.restore();
+    }
+    if (fx.edge) {
+      ctx.save();
+      place(ctx, o);
+      ctx.drawImage(fx.edge, ...rect);
+      ctx.restore();
+    }
+  }
+  paint(ctx, o, img);
+}
+
 let scratch;
 
 // base: the page → canvas transform, [a, b, c, d, e, f]
-export function drawObjects(ctx, doc, base, texFor) {
+// opts.px: canvas pixels to a page pixel; opts.cache: edge layers by layer;
+// opts.plain: a layer to draw without edges (it is being cut); opts.live: a finger is down.
+export function drawObjects(ctx, doc, base, texFor, opts = {}) {
+  const o2 = { px: base[0], cache: new Map(), ...opts };
   for (const o of doc.objects) {
     if (o.hidden) continue;
     const img = texFor(o);
     if (!img) continue;
+    const op = opOf(o);
     const target = o.clip && byId(doc, o.clip.to);
-    if (!target) {
+    // a blended layer with edges blends as one sheet: put together first, then blended
+    const sheet = op !== 'source-over' && (o.edge || o.shadow);
+    if (!target && !sheet) {
       ctx.setTransform(...base);
-      paint(ctx, o, img);
+      ctx.globalCompositeOperation = op;
+      paintLook(ctx, o, img, o2);
+      ctx.globalCompositeOperation = 'source-over';
       continue;
     }
-    const timg = texFor(target);
-    if (!timg && !o.clip.invert) continue;
+    const timg = target && texFor(target);
+    if (target && !timg && !o.clip.invert) continue;
     const { width: W, height: H } = ctx.canvas;
     if (!scratch) scratch = canvas(W, H);
     if (scratch.width !== W || scratch.height !== H) {
@@ -81,7 +98,7 @@ export function drawObjects(ctx, doc, base, texFor) {
     l.clearRect(0, 0, W, H);
     l.imageSmoothingQuality = 'high';
     l.setTransform(...base);
-    paint(l, o, img);
+    paintLook(l, o, img, o2);
     if (timg) {
       // the target's own clip is ignored: a stencil is its picture, cuts and matte
       l.globalCompositeOperation = o.clip.invert ? 'destination-out' : 'destination-in';
@@ -89,26 +106,33 @@ export function drawObjects(ctx, doc, base, texFor) {
       l.globalCompositeOperation = 'source-over';
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = op;
     ctx.drawImage(scratch, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
   }
 }
 
-// The picture at the size it is drawn in the output, from the original when the
-// working copy is too small for it.
+// The layer at the size it is drawn in the output, from the original picture
+// when the working copy is too small for it.
 async function sourceFor(o, scale, originals) {
+  if (o.type === 'text') {
+    const c = drawText(o, Math.min(o.s * scale * 1.05, 8192 / Math.max(o.w, o.h)));
+    if (o.tone) applyTone(c, toneLut(o));
+    return { img: c, free: () => release(c) };
+  }
   await ready(o.asset);
   if (o.matte) await ready(o.matte);
   const work = tex(o.asset);
   const need = o.w * o.s * scale;
-  if (!originals || !work || need <= work.img.naturalWidth * 1.05) return { img: objectTexture(o) };
+  if (!originals || !work || need <= work.img.naturalWidth * 1.05) return { img: textureFor(o) };
   const rec = await assets.get(o.asset);
   let img;
   try {
     img = await loadImage(rec.original);
   } catch {
-    return { img: objectTexture(o) };
+    return { img: textureFor(o) };
   }
-  if (!o.matte && need >= img.naturalWidth) return { img, free: () => freeImage(img) };
+  if (!o.matte && !o.tone && need >= img.naturalWidth) return { img, free: () => freeImage(img) };
   const k = Math.min(1, need / img.naturalWidth);
   const c = canvas(img.naturalWidth * k, img.naturalHeight * k);
   const x = c.getContext('2d');
@@ -118,7 +142,10 @@ async function sourceFor(o, scale, originals) {
   if (o.matte) {
     x.globalCompositeOperation = 'destination-in';
     x.drawImage(tex(o.matte).img, 0, 0, c.width, c.height);
+    x.globalCompositeOperation = 'source-over';
   }
+  // the same grey levels as on screen: worked out from the working copy
+  if (o.tone) applyTone(c, toneLut(o, objectTexture(o)));
   return { img: c, free: () => release(c) };
 }
 
@@ -133,11 +160,13 @@ export async function renderPage(doc, { scale = 1, originals = false, opaque = f
     x.fillRect(0, 0, c.width, c.height);
   }
   const sources = new Map();
+  const edges = new Map();
   try {
     for (const o of doc.objects) sources.set(o.id, await sourceFor(o, scale, originals));
-    drawObjects(x, doc, [scale, 0, 0, scale, 0, 0], (o) => sources.get(o.id)?.img);
+    drawObjects(x, doc, [scale, 0, 0, scale, 0, 0], (o) => sources.get(o.id)?.img, { px: scale, cache: edges, max: originals ? 4096 : 1024 });
   } finally {
     for (const s of sources.values()) s.free?.();
+    clearEdges(edges);
     if (scratch) release(scratch);
     scratch = null;
   }

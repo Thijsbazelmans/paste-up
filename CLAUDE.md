@@ -20,7 +20,10 @@ Collage editor for the phone, a static web app. Owner's notes for Claude.
 | `js/main.js` | screens, menu bar, tool palette, windows (sheets), import, export, saving |
 | `js/editor.js` | view, selection, gestures, every change to the document, undo; draws the page on `#stage` and the selection and tools on an overlay canvas |
 | `js/doc.js` | document model and geometry (page ↔ object ↔ 0..1 picture coordinates) |
-| `js/render.js` | drawing: cuts are canvas clips, a clip to an object is a composite |
+| `js/render.js` | drawing: a layer's look (blend, then shadow, paper edge and picture), a clip to an object is a composite; export at full size |
+| `js/clips.js` | cuts as canvas clip paths (shared by drawing and edges) |
+| `js/effects.js` | tone (grey lookup tables, high contrast stretched per picture) and edges (paper margin by dilation, torn margin from a distance field plus noise, shadow by blur) |
+| `js/text.js` | text layers: faces, inks, strips; layout at 100 units to the em; drawn at the size shown |
 | `js/cut.js` | the cutting, adjusting and picking tools; the geometry of cut frames |
 | `js/subject.js` | Subject cut-out: MediaPipe Interactive Segmenter (MagicTouch, Apache 2.0), pinned `@mediapipe/tasks-vision@1.5.0` from jsDelivr, model from Hugging Face; the result is stored as a matte asset |
 | `js/images.js` | import, decoding, alpha maps for hit tests, matte textures |
@@ -43,6 +46,23 @@ is the union of the `keep` shapes, or everything when there are none, minus ever
 adjusting works through), `matte` (an alpha image asset) and `clip`
 (`{to, invert}`). The picture asset itself is never changed. Export draws from the
 originals when the working copy is too small for the output size.
+
+A layer's look is optional keys, left out when plain: `tone` (`bw`, `contrast`),
+`blend` (`multiply`, `screen`), `edge` (`thin`, `thick`, `torn`), `shadow` (`close`,
+`soft`). Edge widths and shadow offsets are in page pixels, so they stay the same when
+a layer is scaled; the torn pattern is seeded by the layer id and laid out in its own
+units, so it stays put when zoomed or saved. Edge canvases are cached per layer and
+not worked out again while a finger is down or while cutting.
+
+`link: true` puts a layer in the page's one linked set: every gesture (move, scale,
+turn, pinch) and nudge applies the same transform to all of them, around the grabbed
+layer's pivot (`grab`/`apply` in `editor.js`). Flips, cuts, looks and order stay per
+layer; a copy is not linked.
+
+A text layer is `{type: 'text', text, font, bold, ink, strip, align}` with no `asset`;
+`w`/`h` are its layout at 100 units to the em (`layoutText` after every change) and `s`
+scales it like a picture. Hit tests use its whole box. Anything that walks `o.asset`
+must skip text layers.
 
 Rulers and grid (View menu) are drawn on the overlay canvas only, in inches at
 300 dpi, and remembered in localStorage (`paste-up-guides`), not in the page.
