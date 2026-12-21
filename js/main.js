@@ -8,7 +8,7 @@ import { cutTool, pickTool, SHAPES } from './cut.js';
 import { newProject, PAGES, BACKGROUNDS, byId } from './doc.js';
 import { renderPage, BLENDS } from './render.js';
 import { FONTS, INKS, STRIPS } from './text.js';
-import { TONES, EDGES, SHADOWS } from './effects.js';
+import { TONES, EDGES, SHADOWS, EDGE_RANGE, edgeOf, shadowOf } from './effects.js';
 import { findSubject, newMatte, isLoaded } from './subject.js';
 import { THEMES, applyTheme, startTheme, theme, onTheme } from './theme.js';
 
@@ -689,17 +689,56 @@ const done = (label = 'Done') => `<button class="btn default" type="button" data
 // "Blend: (•) Normal ( ) Multiply ( ) Screen", as in an old dialog box
 const group = (label, body, radios = true) =>
   `<div class="group" ${radios ? `role="radiogroup" aria-label="${label}"` : ''}><span class="cap">${label}</span><div class="${radios ? 'radios' : 'row'}">${body}</div></div>`;
-const choices = (o, key, list) => list.map((x) =>
-  radio((o[key] || null) === x.id, x.label, `data-look="${key}" data-v="${x.id || ''}"`)).join('');
+// One setting of a layer's look: a caption and a row of buttons, one of them down.
+const pick = (label, o, key, list, on = o[key] || null) =>
+  `<div class="group" role="radiogroup" aria-label="${label}"><span class="cap">${label}</span><div class="row seg">${list.map((x) =>
+    `<button class="btn ${on === x.id ? 'on' : ''}" type="button" role="radio" aria-checked="${on === x.id}" data-look="${key}" data-v="${x.id || ''}">${x.label}</button>`).join('')}</div></div>`;
+
+// Sliders under Edge and Shadow: what they set, and how the value reads.
+const SLIDERS = {
+  edgeW: { label: 'Width', ...EDGE_RANGE, value: (o) => edgeOf(o).pt, text: (v) => `${v} pt`, aria: 'Edge width in points' },
+  shadowA: { label: 'Angle', min: 0, max: 355, step: 5, value: (o) => shadowOf(o).angle, text: (v) => `${v}°`, aria: 'Where the light comes from, in degrees' },
+};
+
+// A square of paper with its shadow, falling away from the light at deg.
+function shadowPicture(deg) {
+  const a = (deg * Math.PI) / 180;
+  const dx = Math.round(-Math.cos(a) * 4);
+  const dy = Math.round(Math.sin(a) * 4);
+  return `<svg viewBox="0 0 24 24" aria-hidden="true" shape-rendering="crispEdges"><rect x="${5 + dx}" y="${5 + dy}" width="14" height="14" fill="currentColor" opacity="0.45"/><rect x="5.5" y="5.5" width="13" height="13" style="fill:var(--paper)" stroke="currentColor"/></svg>`;
+}
+
+function slider(o, key) {
+  const d = SLIDERS[key];
+  const v = d.value(o);
+  return `<div class="group"><span class="cap"></span><div class="slide">
+    <span>${d.label}</span>
+    <input type="range" min="${d.min}" max="${d.max}" step="${d.step}" value="${v}" data-range="${key}" aria-label="${d.aria}">
+    <output>${d.text(v)}</output>${key === 'shadowA' ? `<span class="sun">${shadowPicture(v)}</span>` : ''}
+  </div></div>`;
+}
+
+// While a slider moves the page follows; on release it is one step in the history.
+function slide(input, live) {
+  const key = input.dataset.range;
+  const v = Number(input.value);
+  const row = input.closest('.slide');
+  row.querySelector('output').textContent = SLIDERS[key].text(v);
+  const sun = row.querySelector('.sun');
+  if (sun) sun.innerHTML = shadowPicture(v);
+  const o = ed.selected();
+  // an edge from before the sliders becomes the same kind of edge with this width
+  ed.setLook({ [key]: v, ...(key === 'edgeW' ? { edge: edgeOf(o)?.id } : {}) }, { live });
+}
 const swatches = (list, key, on, what) => list.map((x) =>
   `<button class="swatch ${x.color ? '' : 'none'} ${on === x.id ? 'on' : ''}" type="button" data-${key}="${x.id}" title="${x.label}" aria-label="${x.label} ${what}" style="${x.color ? `background:${x.color}` : ''}"></button>`).join('');
 
 function lookNote(o) {
   if (o.blend === 'multiply') return 'White lets through what is under it.';
   if (o.blend === 'screen') return 'Black lets through what is under it.';
-  if (o.edge === 'torn') return 'Torn out, with a paper margin.';
+  if (o.shadow) return 'The angle is where the light comes from.';
+  if (edgeOf(o)?.torn) return 'Torn out, with a paper margin.';
   if (o.edge) return 'Cut out with a paper margin.';
-  if (o.shadow) return 'Lifted off the page a little.';
   return '';
 }
 
@@ -765,10 +804,12 @@ function renderSheet() {
   } else if (sheet === 'look') {
     const text = o.type === 'text';
     s.innerHTML = windowHtml('Look', `
-      ${text ? '' : group('Tone', choices(o, 'tone', TONES))}
-      ${group('Blend', choices(o, 'blend', BLENDS))}
-      ${group('Edge', choices(o, 'edge', EDGES))}
-      ${group('Shadow', choices(o, 'shadow', SHADOWS))}
+      ${text ? '' : pick('Tone', o, 'tone', TONES)}
+      ${pick('Blend', o, 'blend', BLENDS)}
+      ${pick('Edge', o, 'edge', EDGES, edgeOf(o)?.id || null)}
+      ${edgeOf(o) ? slider(o, 'edgeW') : ''}
+      ${pick('Shadow', o, 'shadow', SHADOWS)}
+      ${shadowOf(o) ? slider(o, 'shadowA') : ''}
       <div class="foot split">${text ? `<button class="btn" type="button" data-sheet="text">${I.text}Text…</button>` : `<p class="note">${lookNote(o)}</p>`}${done()}</div>`);
   } else if (sheet === 'text') {
     // the words stay put while the rest is drawn again, so typing is never interrupted
@@ -856,7 +897,8 @@ $('#sheet').addEventListener('click', async (e) => {
   const d = t.dataset;
   const o = ed.selected();
   if ('done' in d) closeSheet();
-  else if (d.look) ed.setLook({ [d.look]: d.v || null });
+  // a new kind of edge starts at its own width
+  else if (d.look) ed.setLook({ [d.look]: d.v || null, ...(d.look === 'edge' ? { edgeW: null } : {}) });
   else if (d.sheet) openSheet(d.sheet);
   else if (d.font) ed.setText({ font: d.font });
   else if (d.ink) ed.setText({ ink: d.ink });
@@ -907,12 +949,14 @@ $('#sheet').addEventListener('click', async (e) => {
   else if ('download' in d) download(out.file);
 });
 
-// typing goes straight onto the page
+// typing and sliding go straight onto the page
 $('#sheet').addEventListener('input', (e) => {
   if (e.target.id === 'textBox') ed.setText({ text: e.target.value }, { typing: true });
+  else if (e.target.dataset.range) slide(e.target, true);
 });
 $('#sheet').addEventListener('change', (e) => {
   if (e.target.id === 'textBox') ed.settleText();
+  else if (e.target.dataset.range) slide(e.target, false);
 });
 // a touch on the board puts the keyboard away, so the page can be seen
 $('#stage').addEventListener('pointerdown', () => {

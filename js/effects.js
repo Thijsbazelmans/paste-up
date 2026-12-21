@@ -8,8 +8,8 @@ import { clipCuts } from './clips.js';
 
 export const TONES = [
   { id: null, label: 'Colour' },
-  { id: 'bw', label: 'Black & white' },
-  { id: 'contrast', label: 'High contrast' },
+  { id: 'bw', label: 'B&W' },
+  { id: 'contrast', label: 'Contrast' },
 ];
 
 // Grey levels: plain luminance, or for high contrast stretched between the
@@ -88,21 +88,46 @@ export function toneTexture(o, img) {
 
 // ---- edges ----
 
-// Widths and offsets in page pixels (300 to the inch).
+// An edge is clean (cut with scissors) or torn, as wide as the layer's `edgeW`, in
+// points (1/72 inch, like a stroke). A shadow falls away from the light; `shadowA` is
+// where the light comes from, in degrees counter-clockwise from the right, as in
+// Photoshop (120: from the top left, the shadow falls down and to the right).
+// Page pixels are 300 to the inch.
+export const PT = 300 / 72;
 export const EDGES = [
   { id: null, label: 'None' },
-  { id: 'thin', label: 'Thin', width: 12 },
-  { id: 'thick', label: 'Thick', width: 28 },
-  { id: 'torn', label: 'Torn', width: 40, torn: true },
+  { id: 'clean', label: 'Clean', width: 2 },
+  { id: 'torn', label: 'Torn', width: 6 },
 ];
+export const EDGE_RANGE = { min: 0.5, max: 12, step: 0.5 };
 export const SHADOWS = [
   { id: null, label: 'None' },
-  { id: 'close', label: 'Close', dx: 4, dy: 5, blur: 1.5, alpha: 0.6 },
-  { id: 'soft', label: 'Soft', dx: 9, dy: 13, blur: 22, alpha: 0.4 },
+  { id: 'close', label: 'Close', dist: 6, blur: 1.5, alpha: 0.6 },
+  { id: 'soft', label: 'Soft', dist: 16, blur: 22, alpha: 0.4 },
 ];
+export const LIGHT = 120;
 export const PAPER = '#fbfaf5';
-export const edgeOf = (o) => EDGES.find((e) => e.id === o.edge && e.id);
-export const shadowOf = (o) => SHADOWS.find((s) => s.id === o.shadow && s.id);
+
+// pages made before the sliders: thin and thick were clean edges of a fixed width
+const OLD_EDGES = { thin: ['clean', 3], thick: ['clean', 6.5] };
+
+// The kind of edge, its width in points and in page pixels; null for none.
+export function edgeOf(o) {
+  if (!o.edge) return null;
+  const [id, w] = OLD_EDGES[o.edge] || [o.edge, null];
+  const kind = EDGES.find((e) => e.id === id && e.id);
+  if (!kind) return null;
+  const pt = o.edgeW ?? w ?? kind.width;
+  return { id, torn: id === 'torn', pt, width: pt * PT };
+}
+
+// The shadow's offset in page pixels, its softness and strength; null for none.
+export function shadowOf(o) {
+  const kind = SHADOWS.find((s) => s.id === o.shadow && s.id);
+  if (!kind) return null;
+  const a = ((o.shadowA ?? LIGHT) * Math.PI) / 180;
+  return { ...kind, angle: o.shadowA ?? LIGHT, dx: -Math.cos(a) * kind.dist, dy: Math.sin(a) * kind.dist };
+}
 
 // A number for each picture canvas, so a key can say which one an edge was made from.
 const ids = new WeakMap();
@@ -300,9 +325,10 @@ export function edgeLayers(o, img, need, { cache, live = false, max = 1536 }) {
   const border = e ? e.width / o.s : 0;
   const soft = sh ? sh.blur / o.s : 0;
   const pad = border * 1.1 + soft * 1.6 + 2 / need;
-  let k = 2 ** (Math.round(Math.log2(need) * 2) / 2);
+  // in steps of √2, at least as sharp as shown, so a thin edge stays crisp
+  let k = 2 ** (Math.ceil(Math.log2(need) * 2) / 2);
   k = Math.min(k, max / (Math.max(o.w, o.h) + 2 * pad));
-  const key = [o.edge, o.shadow, o.w, o.h, o.s.toFixed(3), k.toFixed(4), idOf(img), cutsKey(o)].join('|');
+  const key = [e?.id, e?.pt, o.shadow, o.w, o.h, o.s.toFixed(3), k.toFixed(4), idOf(img), cutsKey(o)].join('|');
   const had = cache.get(o.id);
   if (had && (had.key === key || live)) return had;
 

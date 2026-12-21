@@ -48,9 +48,11 @@ adjusting works through), `matte` (an alpha image asset) and `clip`
 originals when the working copy is too small for the output size.
 
 A layer's look is optional keys, left out when plain: `tone` (`bw`, `contrast`),
-`blend` (`multiply`, `screen`), `edge` (`thin`, `thick`, `torn`), `shadow` (`close`,
-`soft`). Edge widths and shadow offsets are in page pixels, so they stay the same when
-a layer is scaled; the torn pattern is seeded by the layer id and laid out in its own
+`blend` (`multiply`, `screen`), `edge` (`clean`, `torn`; pages from before the sliders
+may still say `thin` or `thick`, read by `edgeOf` as clean at 3 and 6.5 pt), `edgeW`
+(points), `shadow` (`close`, `soft`), `shadowA` (degrees, where the light comes from,
+Photoshop's convention; default 120). Edge widths and shadow offsets are on the page,
+so they stay the same when a layer is scaled; the torn pattern is seeded by the layer id and laid out in its own
 units, so it stays put when zoomed or saved. Edge canvases are cached per layer and
 not worked out again while a finger is down or while cutting.
 

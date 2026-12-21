@@ -989,14 +989,16 @@ export function settleText() {
 }
 
 // Tone, blend, edge and shadow. null is the plain choice, and is left out.
-export function setLook(patch) {
+// While a slider moves (live), the page follows; it goes into the history on release.
+export function setLook(patch, { live = false } = {}) {
   const o = selected();
   if (!o) return;
   for (const [k, v] of Object.entries(patch)) {
-    if (v) o[k] = v;
-    else delete o[k];
+    if (v === null || v === undefined || v === '') delete o[k];
+    else o[k] = v;
   }
-  commit();
+  if (live) requestDraw();
+  else commit();
 }
 
 export function nudge(dx, dy) {
