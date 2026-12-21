@@ -1,6 +1,6 @@
 // Tools that take over one finger on the board: cutting shapes, and picking the
 // object to clip to. Shapes are drawn in page space so zooming mid-shape is fine.
-import { toScreen, toPage, selected, addCut, otherAt, colors, requestDraw } from './editor.js';
+import { toScreen, toPage, selected, addCut, otherAt, colors, requestDraw, antLine, shadePattern, pixelSquare } from './editor.js';
 import { pageToUv } from './doc.js';
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -123,33 +123,16 @@ export function cutTool({ shape = 'free', mode = 'keep', onPoints = () => {}, on
         closed = tool.shape === 'free';
       }
       if (!shape) return;
-      ctx.save();
-      ctx.lineJoin = ctx.lineCap = 'round';
-      ctx.beginPath();
-      shape.forEach((p, i) => (i ? ctx.lineTo(...p) : ctx.moveTo(...p)));
       if (closed) {
+        ctx.beginPath();
+        shape.forEach((p, i) => (i ? ctx.lineTo(...p) : ctx.moveTo(...p)));
         ctx.closePath();
-        ctx.fillStyle = colors['ruby-fill'];
+        ctx.fillStyle = shadePattern(ctx);
         ctx.fill();
       }
-      ctx.strokeStyle = colors.halo;
-      ctx.lineWidth = 4;
-      ctx.stroke();
-      ctx.strokeStyle = colors.ruby;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      if (tool.shape === 'poly') {
-        shape.forEach((p, i) => {
-          ctx.beginPath();
-          ctx.arc(...p, i ? 4 : 9, 0, Math.PI * 2);
-          ctx.fillStyle = i ? colors.ruby : colors['ruby-fill'];
-          ctx.fill();
-          ctx.strokeStyle = colors.ruby;
-          ctx.lineWidth = 2;
-          ctx.stroke();
-        });
-      }
-      ctx.restore();
+      antLine(ctx, shape, { closed, color: colors.cut });
+      // the corners of a polygon; tap the big first one to close it
+      if (tool.shape === 'poly') shape.forEach(([x, y], i) => pixelSquare(ctx, x, y, i ? 8 : 16, Boolean(i)));
     },
   };
   return tool;

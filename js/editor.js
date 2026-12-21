@@ -9,21 +9,30 @@ import { drawObjects, paint } from './render.js';
 import { bgColor, corners, centre, topAt, byId, transformed, hits, newObject, PAGES } from './doc.js';
 import * as history from './history.js';
 import { uid } from './store.js';
+import { theme, onTheme, deskCanvas, PX } from './theme.js';
 
 export const E = { doc: null, view: { z: 1, x: 0, y: 0 }, sel: null, tool: null, W: 0, H: 0, dpr: 1 };
-let board, stage, ctx;
+let board, stage, ctx, over, octx;
 let on = {};
-export let colors = {};
+export const colors = {};
 let needsFit = false;
 
 export function mount(boardEl, stageEl, handlers) {
   board = boardEl;
   stage = stageEl;
   ctx = stage.getContext('2d');
+  // selection and tools go on a second canvas, so the marching ants can march
+  // without redrawing every picture
+  over = document.createElement('canvas');
+  over.className = 'overlay';
+  over.setAttribute('aria-hidden', 'true');
+  stage.after(over);
+  octx = over.getContext('2d');
   on = handlers;
   readColors();
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  onTheme(() => {
     readColors();
+    checker = veil = null;
     requestDraw();
   });
   new ResizeObserver(resize).observe(board);
@@ -34,14 +43,14 @@ export function mount(boardEl, stageEl, handlers) {
   stage.addEventListener('wheel', wheel, { passive: false });
   // keep Safari from zooming the whole page
   document.addEventListener('gesturestart', (e) => e.preventDefault());
+  document.addEventListener('visibilitychange', marchAnts);
   whenReady(requestDraw);
 }
 
 function readColors() {
-  const s = getComputedStyle(document.documentElement);
-  for (const k of ['veil', 'mark', 'select', 'halo', 'ruby', 'ruby-fill', 'shadow', 'checker']) {
-    colors[k] = s.getPropertyValue(`--${k}`).trim();
-  }
+  const t = theme();
+  Object.assign(colors, { ink: t.ink, paper: t.paper, cut: t.cut });
+  shade = null;
 }
 
 export function open(doc) {
@@ -58,22 +67,25 @@ export function close() {
   E.doc = null;
   E.sel = null;
   E.tool = null;
+  marchAnts();
 }
 
 function resize() {
   const r = board.getBoundingClientRect();
   if (!r.width || !r.height) return;
-  // keep what was in the middle in the middle: a turned phone, an opened sheet
+  // keep what was in the middle in the middle: a turned phone, an opened window
   if (E.W && E.doc && !needsFit) {
     E.view.x += (r.width - E.W) / 2;
     E.view.y += (r.height - E.H) / 2;
-    updateGrid();
+    updateDesk();
   }
   E.W = r.width;
   E.H = r.height;
-  E.dpr = Math.min(3, window.devicePixelRatio || 1);
-  stage.width = Math.round(E.W * E.dpr);
-  stage.height = Math.round(E.H * E.dpr);
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  if (dpr !== E.dpr) veil = null;
+  E.dpr = dpr;
+  stage.width = over.width = Math.round(E.W * E.dpr);
+  stage.height = over.height = Math.round(E.H * E.dpr);
   if (needsFit && E.doc) fit();
   requestDraw();
 }
@@ -85,7 +97,7 @@ export function fit() {
   const { w, h } = E.doc.page;
   const z = Math.min((E.W - 2 * m) / w, (E.H - 2 * m) / h);
   E.view = { z, x: (E.W - w * z) / 2, y: (E.H - h * z) / 2 };
-  updateGrid();
+  updateDesk();
   requestDraw();
 }
 
@@ -95,13 +107,10 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const angle = (a, b) => Math.atan2(b[1] - a[1], b[0] - a[0]);
 const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 
-// The board's grid is CSS, moved along with the view: 1 cm squares, 5 cm lines.
-function updateGrid() {
-  let cell = (300 / 2.54) * E.view.z;
-  while (cell < 7) cell *= 5;
-  board.style.setProperty('--cell', `${cell}px`);
-  board.style.setProperty('--ox', `${E.view.x}px`);
-  board.style.setProperty('--oy', `${E.view.y}px`);
+// The desktop pattern is CSS; it moves along with the page, like a pasteboard.
+function updateDesk() {
+  board.style.setProperty('--ox', `${Math.round(E.view.x)}px`);
+  board.style.setProperty('--oy', `${Math.round(E.view.y)}px`);
 }
 
 // ---- drawing ----------------------------------------------------------------
@@ -122,11 +131,20 @@ function checkerPattern() {
   const x = c.getContext('2d');
   x.fillStyle = '#ffffff';
   x.fillRect(0, 0, n * 2, n * 2);
-  x.fillStyle = colors.checker || '#e6e6e6';
+  x.fillStyle = '#cccccc';
   x.fillRect(0, 0, n, n);
   x.fillRect(n, n, n, n);
   checker = ctx.createPattern(c, 'repeat');
   return checker;
+}
+
+// Off the page, pictures are dithered into the desktop: every other pixel of the
+// desktop pattern drawn over them, in step with the CSS pattern underneath.
+let veil;
+function veilPattern() {
+  if (!veil) veil = ctx.createPattern(deskCanvas(Math.max(1, Math.round(PX * E.dpr)), true), 'repeat');
+  veil.setTransform(new DOMMatrix([1, 0, 0, 1, Math.round(E.view.x) * E.dpr, Math.round(E.view.y) * E.dpr]));
+  return veil;
 }
 
 function draw() {
@@ -134,26 +152,20 @@ function draw() {
   const { doc, view: v, dpr } = E;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, stage.width, stage.height);
-  if (!doc) return;
+  if (!doc) {
+    drawOverlay();
+    return;
+  }
   const base = [v.z * dpr, 0, 0, v.z * dpr, v.x * dpr, v.y * dpr];
-  const sx = v.x * dpr;
-  const sy = v.y * dpr;
-  const sw = doc.page.w * v.z * dpr;
-  const sh = doc.page.h * v.z * dpr;
+  const sx = Math.round(v.x * dpr);
+  const sy = Math.round(v.y * dpr);
+  const sw = Math.round((v.x + doc.page.w * v.z) * dpr) - sx;
+  const sh = Math.round((v.y + doc.page.h * v.z) * dpr) - sy;
 
   // the sheet of paper
-  ctx.save();
-  ctx.shadowColor = colors.shadow;
-  ctx.shadowBlur = 18 * dpr;
-  ctx.shadowOffsetY = 3 * dpr;
   const bg = bgColor(doc.page);
-  ctx.fillStyle = bg || '#ffffff';
+  ctx.fillStyle = bg || checkerPattern();
   ctx.fillRect(sx, sy, sw, sh);
-  ctx.restore();
-  if (!bg) {
-    ctx.fillStyle = checkerPattern();
-    ctx.fillRect(sx, sy, sw, sh);
-  }
 
   ctx.imageSmoothingQuality = 'high';
   const o = selected();
@@ -169,35 +181,102 @@ function draw() {
   }
   drawObjects(ctx, doc, base, objectTexture);
 
-  // whatever hangs off the page is veiled, as on a layout board
+  // whatever hangs off the page sinks into the desktop
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = colors.veil;
+  ctx.fillStyle = veilPattern();
   ctx.beginPath();
   ctx.rect(0, 0, stage.width, stage.height);
   ctx.rect(sx, sy, sw, sh);
   ctx.fill('evenodd');
 
+  // a black frame and a hard shadow, one and two old pixels wide
+  const px = Math.max(1, Math.round(PX * dpr));
+  ctx.fillStyle = colors.ink;
+  ctx.beginPath();
+  ctx.rect(sx - px, sy - px, sw + 2 * px, sh + 2 * px);
+  ctx.rect(sx, sy, sw, sh);
+  ctx.fill('evenodd');
+  ctx.fillRect(sx + sw + px, sy + px, 2 * px, sh + px);
+  ctx.fillRect(sx + px, sy + sh + px, sw + 2 * px, 2 * px);
+
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  cropMarks(v.x, v.y, doc.page.w * v.z, doc.page.h * v.z);
-  drawSelection();
-  E.tool?.draw?.(ctx);
+  cropMarks(Math.round(v.x), Math.round(v.y), Math.round(doc.page.w * v.z), Math.round(doc.page.h * v.z));
+  drawOverlay();
 }
 
 function cropMarks(x, y, w, h) {
-  const gap = 5;
+  const gap = 10;
   const len = 14;
-  ctx.save();
-  ctx.strokeStyle = colors.mark;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
+  ctx.fillStyle = colors.ink;
   for (const [cx, cy, dx, dy] of [[x, y, -1, -1], [x + w, y, 1, -1], [x + w, y + h, 1, 1], [x, y + h, -1, 1]]) {
-    ctx.moveTo(cx + dx * gap, cy);
-    ctx.lineTo(cx + dx * (gap + len), cy);
-    ctx.moveTo(cx, cy + dy * gap);
-    ctx.lineTo(cx, cy + dy * (gap + len));
+    // a short line out from each edge, along the page's edge lines
+    ctx.fillRect(dx < 0 ? cx - gap - len : cx + gap, dy < 0 ? cy - PX : cy, len, PX);
+    ctx.fillRect(dx < 0 ? cx - PX : cx, dy < 0 ? cy - gap - len : cy + gap, PX, len);
   }
-  ctx.stroke();
-  ctx.restore();
+}
+
+// ---- the overlay: selection and tools ----
+
+let antStep = 0;
+let antTimer = null;
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+
+export const ants = () => antStep;
+
+function marchAnts() {
+  const want = Boolean(E.doc && selected()) && !still.matches && document.visibilityState === 'visible';
+  if (want && !antTimer) {
+    antTimer = setInterval(() => {
+      antStep = (antStep + 1) % 8;
+      drawOverlay();
+    }, 120);
+  } else if (!want && antTimer) {
+    clearInterval(antTimer);
+    antTimer = null;
+  }
+}
+
+function drawOverlay() {
+  if (!octx) return;
+  octx.setTransform(1, 0, 0, 1, 0, 0);
+  octx.clearRect(0, 0, over.width, over.height);
+  marchAnts();
+  if (!E.doc) return;
+  octx.setTransform(E.dpr, 0, 0, E.dpr, 0, 0);
+  octx.imageSmoothingEnabled = false;
+  drawSelection(octx);
+  E.tool?.draw?.(octx);
+}
+
+// A quarter of the pixels in a colour, for see-through fills in 1 bit.
+let shade;
+export function shadePattern(c) {
+  if (shade) return shade;
+  const t = document.createElement('canvas');
+  t.width = t.height = 2;
+  const x = t.getContext('2d');
+  x.fillStyle = colors.cut;
+  x.fillRect(0, 0, 1, 1);
+  shade = c.createPattern(t, 'repeat');
+  shade.setTransform(new DOMMatrix([PX, 0, 0, PX, 0, 0]));
+  return shade;
+}
+
+// Marching ants: a paper line with ink dashes that move along it.
+export function antLine(c, pts, { closed = true, color = colors.ink, dash = 4 } = {}) {
+  c.save();
+  c.lineJoin = 'miter';
+  c.beginPath();
+  pts.forEach((p, i) => (i ? c.lineTo(...p) : c.moveTo(...p)));
+  if (closed) c.closePath();
+  c.lineWidth = PX;
+  c.strokeStyle = colors.paper;
+  c.stroke();
+  c.setLineDash([dash, dash]);
+  c.lineDashOffset = -antStep * (dash / 4);
+  c.strokeStyle = color;
+  c.stroke();
+  c.restore();
 }
 
 function handles(o) {
@@ -210,52 +289,43 @@ function handles(o) {
   return { cs, ctr, top, knob: [top[0] + (dx / len) * 30, top[1] + (dy / len) * 30] };
 }
 
-function outline(pts, dash) {
-  ctx.save();
-  ctx.lineJoin = 'round';
-  ctx.beginPath();
-  pts.forEach((p, i) => (i ? ctx.lineTo(...p) : ctx.moveTo(...p)));
-  ctx.closePath();
-  ctx.strokeStyle = colors.halo;
-  ctx.lineWidth = 3.5;
-  ctx.stroke();
-  if (dash) ctx.setLineDash(dash);
-  ctx.strokeStyle = colors.select;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  ctx.restore();
+// the turning knob, in pixels
+const KNOB = ['..####..', '.#....#.', '#......#', '#..##..#', '#..##..#', '#......#', '.#....#.', '..####..'];
+
+export function pixelSquare(c, x, y, size, fill) {
+  const s = size;
+  const x0 = Math.round(x - s / 2);
+  const y0 = Math.round(y - s / 2);
+  c.fillStyle = colors.paper;
+  c.fillRect(x0 - PX, y0 - PX, s + 2 * PX, s + 2 * PX);
+  c.fillStyle = colors.ink;
+  c.fillRect(x0, y0, s, s);
+  if (!fill) {
+    c.fillStyle = colors.paper;
+    c.fillRect(x0 + PX, y0 + PX, s - 2 * PX, s - 2 * PX);
+  }
 }
 
-function drawSelection() {
+function drawSelection(c) {
   const o = selected();
   if (!o) return;
   const target = o.clip && byId(E.doc, o.clip.to);
-  if (target) outline(corners(target).map(toScreen), [3, 4]);
+  if (target) antLine(c, corners(target).map(toScreen), { dash: 2 });
   const h = handles(o);
-  outline(h.cs, o.hidden || E.tool ? [6, 4] : null);
+  antLine(c, h.cs);
   if (E.tool) return;
-  ctx.save();
-  ctx.strokeStyle = colors.halo;
-  ctx.lineWidth = 3.5;
-  ctx.beginPath();
-  ctx.moveTo(...h.top);
-  ctx.lineTo(...h.knob);
-  ctx.stroke();
-  ctx.strokeStyle = colors.select;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.arc(...h.knob, 8, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-  for (const [x, y] of h.cs) {
-    ctx.beginPath();
-    ctx.rect(x - 5.5, y - 5.5, 11, 11);
-    ctx.fill();
-    ctx.stroke();
-  }
-  ctx.restore();
+  antLine(c, [h.top, h.knob], { closed: false });
+  for (const [x, y] of h.cs) pixelSquare(c, x, y, 10, true);
+  const kx = Math.round(h.knob[0] - 4 * PX);
+  const ky = Math.round(h.knob[1] - 4 * PX);
+  KNOB.forEach((row, j) => {
+    const a = row.indexOf('#');
+    const b = row.lastIndexOf('#');
+    c.fillStyle = colors.paper;
+    c.fillRect(kx + a * PX, ky + j * PX, (b - a + 1) * PX, PX);
+    c.fillStyle = colors.ink;
+    [...row].forEach((ch, i) => ch === '#' && c.fillRect(kx + i * PX, ky + j * PX, PX, PX));
+  });
 }
 
 // ---- gestures -----------------------------------------------------------------
@@ -355,7 +425,7 @@ function move(e) {
       if (!g.moved) break;
       E.view.x = g.v0.x + p[0] - g.start[0];
       E.view.y = g.v0.y + p[1] - g.start[1];
-      updateGrid();
+      updateDesk();
       break;
     case 'move':
       if (!g.moved || !o) break;
@@ -390,7 +460,7 @@ function twoMove() {
   } else if (g.type === 'pinch-view') {
     const z = clampZoom(g.v0.z * k);
     E.view = { z, x: c[0] - g.p0[0] * z, y: c[1] - g.p0[1] * z };
-    updateGrid();
+    updateDesk();
   }
   requestDraw();
 }
@@ -445,7 +515,7 @@ function wheel(e) {
   else {
     E.view.x -= e.deltaX;
     E.view.y -= e.deltaY;
-    updateGrid();
+    updateDesk();
   }
   requestDraw();
 }
@@ -454,7 +524,7 @@ function zoomAt(p, k) {
   const page = toPage(p);
   const z = clampZoom(E.view.z * k);
   E.view = { z, x: p[0] - page[0] * z, y: p[1] - page[1] * z };
-  updateGrid();
+  updateDesk();
 }
 
 // ---- changes -----------------------------------------------------------------

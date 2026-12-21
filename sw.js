@@ -1,7 +1,8 @@
 // Offline mode. The app's own files: network first, so a new version shows up as
 // soon as there is a connection, with the cache as the fallback. Files from
 // elsewhere (the cut-out model) never change, so they come from the cache first.
-const CACHE = 'paste-up-v2';
+const CACHE = 'paste-up-v3';
+const MODELS = 'paste-up-models'; // kept across updates: about 45 MB
 const SHELL = [
   './',
   'index.html',
@@ -21,6 +22,9 @@ const SHELL = [
   'js/history.js',
   'js/store.js',
   'js/icons.js',
+  'js/theme.js',
+  'fonts/pixelify-sans-400.woff2',
+  'fonts/pixelify-sans-700.woff2',
 ];
 
 self.addEventListener('install', (e) => {
@@ -30,7 +34,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('paste-up-') && k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('paste-up-') && k !== CACHE && k !== MODELS).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -53,7 +57,7 @@ self.addEventListener('fetch', (e) => {
     );
   } else if (url.hostname.endsWith('jsdelivr.net') || url.hostname.endsWith('huggingface.co') || url.hostname.endsWith('hf.co')) {
     e.respondWith(
-      caches.open('paste-up-models').then(async (c) => {
+      caches.open(MODELS).then(async (c) => {
         const hit = await c.match(req);
         if (hit) return hit;
         const res = await fetch(req);

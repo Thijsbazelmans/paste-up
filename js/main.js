@@ -1,4 +1,5 @@
-// The screens: the list of pages, and the editor's bars and sheets.
+// The screens: the page list (a Finder window), and the editor with its menu bar,
+// tool palette and windows.
 import { I } from './icons.js';
 import * as store from './store.js';
 import { importBlob, toBlob, release, tex, ready } from './images.js';
@@ -7,21 +8,26 @@ import { cutTool, pickTool, SHAPES } from './cut.js';
 import { newProject, PAGES, BACKGROUNDS, byId } from './doc.js';
 import { renderPage } from './render.js';
 import { findSubject, newMatte, isLoaded } from './subject.js';
+import { THEMES, applyTheme, startTheme, theme, onTheme } from './theme.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const slug = (s) => String(s || 'page').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'page';
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const VERSION = '1.1';
 
+let screen = 'projects';
 let doc = null; // the page being edited
-let sheet = null; // the open sheet
-const cut = { shape: 'free', mode: 'keep', points: 0 };
+let sheet = null; // the open window over the palette
+const cut = { shape: 'subject', mode: 'keep', points: 0 };
 const out = { format: 'png', scale: 1, file: null, url: null };
+
+startTheme();
 
 // ---- small things ------------------------------------------------------------
 
 let toastTimer;
-function toast(msg, ms = 2800) {
+function toast(msg, ms = 3000) {
   const t = $('#toast');
   t.textContent = msg;
   t.hidden = false;
@@ -31,15 +37,28 @@ function toast(msg, ms = 2800) {
 
 function busy(msg) {
   $('#busy').hidden = !msg;
-  $('#busy span').textContent = msg || '';
+  $('#busyText').textContent = msg || '';
 }
 
 function when(t) {
   const d = new Date(t);
   const today = new Date().toDateString() === d.toDateString();
   return today
-    ? `Today, ${d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`
+    ? d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
     : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+}
+
+function size(bytes) {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
+  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1e3))}K`;
+}
+
+const radio = (on, label, data) => `<button class="radio" type="button" role="radio" aria-checked="${on}" ${data}>${on ? I.radioOn : I.radio}${label}</button>`;
+const check = (on, label, data) => `<button class="check" type="button" role="checkbox" aria-checked="${on}" ${data}>${on ? I.checkOn : I.check}${label}</button>`;
+
+function windowHtml(title, body, { close = true } = {}) {
+  return `<div class="titlebar">${close ? '<button class="box close" type="button" data-done aria-label="Close"></button>' : ''}<h2 class="title">${title}</h2></div><div class="window-body">${body}</div>`;
 }
 
 // Share where the system can (the iPhone's share sheet saves to Photos), else download.
@@ -65,7 +84,130 @@ function download(file) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 
-// ---- the page list -------------------------------------------------------------
+// ---- the menu bar ----------------------------------------------------------------
+
+function menus() {
+  const colours = Object.entries(THEMES).map(([k, t]) => ({ label: t.label, checked: theme().key === k, run: () => applyTheme(k) }));
+  const apple = { title: I.logo, aria: 'Paste-up', items: [{ label: 'About Paste-up…', run: aboutDialog }, '-', { head: 'Colours' }, ...colours] };
+  if (screen === 'projects') {
+    return [apple, { title: 'File', items: [
+      { label: 'New page…', run: newPageDialog },
+      { label: 'Open a saved page…', run: () => $('#filePicker').click() },
+    ] }];
+  }
+  const o = ed.selected();
+  return [
+    apple,
+    { title: 'File', items: [
+      { label: 'All pages', run: () => (location.hash = '') },
+      '-',
+      { label: 'Add pictures…', run: () => $('#picker').click() },
+      { label: 'Paste', key: '⌘V', run: pasteFromClipboard },
+      '-',
+      { label: 'Save as picture…', run: () => openSheet('export') },
+      { label: 'Save as a file…', run: () => fileDialog(doc) },
+    ] },
+    { title: 'Edit', items: [
+      { label: 'Undo', key: '⌘Z', disabled: !ed.history.canUndo(), run: () => ed.undo() },
+      { label: 'Redo', key: '⇧⌘Z', disabled: !ed.history.canRedo(), run: () => ed.redo() },
+      '-',
+      { label: 'Duplicate', key: '⌘D', disabled: !o, run: () => ed.duplicate() },
+      { label: 'Delete', key: '⌫', disabled: !o, run: () => ed.remove() },
+      { label: 'Deselect', disabled: !o, run: () => ed.select(null) },
+    ] },
+    { title: 'Page', items: [
+      { label: 'Size and paper…', run: () => openSheet('page') },
+      { label: 'Layers…', run: () => openSheet('layers') },
+      { label: 'Fit on screen', run: () => ed.fit() },
+    ] },
+  ];
+}
+
+let clockTimer;
+function renderMenubar() {
+  const m = menus();
+  const right = screen === 'editor'
+    ? `<button class="ico" type="button" data-act="undo" aria-label="Undo" ${ed.history.canUndo() ? '' : 'disabled'}>${I.undo}</button>
+       <button class="ico" type="button" data-act="redo" aria-label="Redo" ${ed.history.canRedo() ? '' : 'disabled'}>${I.redo}</button>
+       <button class="ico" type="button" data-act="export" aria-label="Save as picture">${I.share}</button>`
+    : '<span class="m clock" aria-hidden="true"></span>';
+  $('#menubar').innerHTML = m.map((x, i) =>
+    `<button class="m" type="button" data-menu="${i}" aria-haspopup="menu" ${x.aria ? `aria-label="${x.aria}"` : ''}>${x.title}</button>`).join('') +
+    `<span class="spacer"></span>${right}`;
+  clearInterval(clockTimer);
+  if (screen === 'projects') {
+    const tick = () => {
+      const c = $('#menubar .clock');
+      if (c) c.textContent = new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    };
+    tick();
+    clockTimer = setInterval(tick, 15000);
+  }
+}
+
+let openMenu = -1;
+function showMenu(i) {
+  const dd = $('#dropdown');
+  const titles = [...document.querySelectorAll('#menubar [data-menu]')];
+  titles.forEach((t, j) => t.classList.toggle('open', j === i));
+  openMenu = i;
+  if (i < 0) {
+    dd.hidden = true;
+    return;
+  }
+  const items = menus()[i].items;
+  dd.innerHTML = items.map((it, j) => (it === '-' ? '<hr>' : it.head ? `<p class="head">${it.head}</p>`
+    : `<button type="button" role="menuitem" data-item="${j}" class="${it.checked ? 'checked' : ''}" ${it.disabled ? 'disabled' : ''}><span>${it.label}</span>${it.key ? `<span class="key">${it.key}</span>` : ''}</button>`)).join('');
+  dd.hidden = false;
+  const r = titles[i].getBoundingClientRect();
+  const w = dd.offsetWidth;
+  dd.style.left = `${Math.max(4, Math.min(r.left, innerWidth - w - 6))}px`;
+  dd.style.top = `${r.bottom - 2}px`;
+}
+
+$('#menubar').addEventListener('click', (e) => {
+  const t = e.target.closest('[data-menu]');
+  const a = e.target.closest('[data-act]');
+  if (t) showMenu(openMenu === Number(t.dataset.menu) ? -1 : Number(t.dataset.menu));
+  else if (a) {
+    showMenu(-1);
+    if (a.dataset.act === 'undo') ed.undo();
+    else if (a.dataset.act === 'redo') ed.redo();
+    else if (a.dataset.act === 'export') openSheet('export');
+  }
+});
+// with a mouse, sliding along the bar switches menus, as it did
+$('#menubar').addEventListener('pointerover', (e) => {
+  const t = e.target.closest('[data-menu]');
+  if (t && openMenu >= 0 && e.pointerType === 'mouse' && Number(t.dataset.menu) !== openMenu) showMenu(Number(t.dataset.menu));
+});
+$('#dropdown').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-item]');
+  if (!b || b.disabled) return;
+  const item = menus()[openMenu].items[b.dataset.item];
+  showMenu(-1);
+  item.run();
+});
+document.addEventListener('pointerdown', (e) => {
+  if (openMenu >= 0 && !e.target.closest('#dropdown, #menubar')) showMenu(-1);
+});
+
+onTheme(() => {
+  if (openMenu >= 0) showMenu(openMenu);
+});
+
+function aboutDialog() {
+  dialog('About Paste-up', `<div class="window-body about">
+      ${I.logo.replace('class="px"', 'class="px" style="width:64px;height:64px"')}
+      <h2>Paste-up</h2>
+      <p>Version ${VERSION}</p>
+      <p>Cut, layer and paste up pictures.<br>Everything stays on this device.</p>
+      <p class="note">Type: Pixelify Sans (SIL Open Font License).<br>Subject cut-out: Google MagicTouch (Apache 2.0).</p>
+      <div class="foot"><button class="btn default" type="button" data-done>OK</button></div>
+    </div>`, () => {});
+}
+
+// ---- the page list ---------------------------------------------------------------
 
 const thumbUrls = [];
 
@@ -76,21 +218,23 @@ function miniPage(w, h, max = 40) {
 
 async function showProjects() {
   await leaveEditor();
+  screen = 'projects';
   $('#editor').hidden = true;
   $('#projects').hidden = false;
   document.title = 'Paste-up';
+  renderMenubar();
   const list = (await store.projects.all()).sort((a, b) => b.updated - a.updated);
   thumbUrls.splice(0).forEach((u) => URL.revokeObjectURL(u));
   $('#pageGrid').innerHTML =
-    `<div class="card new"><button id="newPage" class="sheetlet" type="button" style="aspect-ratio:1748/2480">${I.plus}<span>New page</span></button></div>` +
+    `<div class="item new"><button id="newPage" class="doc" type="button" style="aspect-ratio:1748/2480">${I.plus}<span>New page</span></button></div>` +
     list.map((p) => `
-      <div class="card">
-        <button class="sheetlet" type="button" data-open="${p.id}" style="aspect-ratio:${p.page.w}/${p.page.h}" aria-label="Open ${esc(p.name)}"><img alt="" hidden></button>
-        <div class="meta">
-          <div><div class="name">${esc(p.name)}</div><div class="date">${when(p.updated)}</div></div>
-          <button class="more" type="button" data-more="${p.id}" aria-label="More for ${esc(p.name)}">${I.more}</button>
-        </div>
+      <div class="item">
+        <button class="doc" type="button" data-open="${p.id}" style="aspect-ratio:${p.page.w}/${p.page.h}" aria-label="Open ${esc(p.name)}"><img alt="" hidden></button>
+        <div class="label"><span class="name">${esc(p.name)}</span><button class="more" type="button" data-more="${p.id}" aria-label="More for ${esc(p.name)}">${I.more}</button></div>
+        <span class="date">${when(p.updated)}</span>
       </div>`).join('');
+  const est = await navigator.storage?.estimate?.().catch(() => null);
+  $('#info').innerHTML = `<span>${plural(list.length, 'page')}</span>${est ? `<span>${size(est.usage || 0)} in use</span><span>${size(Math.max(0, (est.quota || 0) - (est.usage || 0)))} available</span>` : ''}`;
   for (const p of list) {
     const blob = await store.thumbs.get(p.id);
     const img = document.querySelector(`[data-open="${p.id}"] img`);
@@ -110,11 +254,11 @@ $('#pageGrid').addEventListener('click', (e) => {
   else if (more) pageMenu(more.dataset.more);
 });
 
-function dialog(html, onClick) {
+function dialog(title, body, onClick) {
   const d = $('#dialog');
-  d.innerHTML = html;
+  d.innerHTML = `<div class="window"><div class="titlebar"><button class="box close" type="button" data-done aria-label="Close"></button><h2 class="title">${title}</h2></div>${body}</div>`;
   d.onclick = (e) => {
-    if (e.target === d) d.close();
+    if (e.target === d || e.target.closest('[data-done]')) d.close();
     else onClick(e, d);
   };
   d.showModal();
@@ -122,8 +266,8 @@ function dialog(html, onClick) {
 }
 
 function newPageDialog() {
-  dialog(`<h2>New page</h2><div class="sizes">${Object.entries(PAGES).map(([k, p]) =>
-    `<button class="size" type="button" data-size="${k}">${miniPage(p.w, p.h)}${esc(p.label)}${p.note ? `<small>${esc(p.note)}</small>` : ''}</button>`).join('')}</div>`,
+  dialog('New page', `<div class="window-body"><div class="sizes">${Object.entries(PAGES).map(([k, p]) =>
+    `<button class="btn size" type="button" data-size="${k}">${miniPage(p.w, p.h)}${esc(p.label)}${p.note ? `<small>${esc(p.note)}</small>` : ''}</button>`).join('')}</div></div>`,
   async (e, d) => {
     const b = e.target.closest('[data-size]');
     if (!b) return;
@@ -137,12 +281,12 @@ function newPageDialog() {
 async function pageMenu(id) {
   const p = await store.projects.get(id);
   if (!p) return;
-  dialog(`<h2>${esc(p.name)}</h2><div class="stack">
-      <button type="button" data-act="rename">Rename</button>
-      <button type="button" data-act="duplicate">Duplicate</button>
-      <button type="button" data-act="file">Save as a file</button>
-      <button type="button" data-act="delete" class="danger">Delete</button>
-    </div>`,
+  dialog(esc(p.name), `<div class="window-body"><div class="stack">
+      <button class="btn" type="button" data-act="rename">Rename…</button>
+      <button class="btn" type="button" data-act="duplicate">Duplicate</button>
+      <button class="btn" type="button" data-act="file">Save as a file…</button>
+      <button class="btn danger" type="button" data-act="delete">Delete…</button>
+    </div></div>`,
   async (e, d) => {
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (!act) return;
@@ -161,15 +305,9 @@ async function pageMenu(id) {
       if (thumb) await store.thumbs.put(thumb, copy.id);
       showProjects();
     } else if (act === 'file') {
-      d.querySelector('.stack').innerHTML = '<p class="note">Packing the page and its pictures…</p>';
-      const file = await packProject(p);
-      d.querySelector('.stack').innerHTML = `<p class="note">${esc(file.name)}, ${(file.size / 1e6).toFixed(1)} MB. Keep it somewhere safe, like Files or iCloud Drive; Open a saved page brings it back.</p>
-        <button type="button" data-act="share">Save or share the file</button>
-        <button type="button" data-act="download">Download it</button>`;
-      d.file = file;
-    } else if (act === 'share') deliver(d.file);
-    else if (act === 'download') download(d.file);
-    else if (act === 'delete') {
+      d.close();
+      fileDialog(p);
+    } else if (act === 'delete') {
       if (!confirm(`Delete “${p.name}”? This cannot be undone.`)) return;
       d.close();
       await store.projects.remove(p.id);
@@ -178,6 +316,29 @@ async function pageMenu(id) {
       showProjects();
     }
   });
+}
+
+// Packing takes a moment; sharing needs a fresh tap, so it is a second button.
+async function fileDialog(p) {
+  if (p === doc) await saveNow();
+  const d = dialog('Save as a file', '<div class="window-body"><span>Packing the page and its pictures…</span><div class="pole"></div></div>', () => {});
+  let file;
+  try {
+    file = await packProject(p);
+  } catch (err) {
+    console.error(err);
+    d.close();
+    toast('Could not pack this page.');
+    return;
+  }
+  d.querySelector('.window-body').innerHTML = `<p class="note">${esc(file.name)}, ${size(file.size)}. Keep it somewhere safe, like Files or iCloud Drive. <b>Open a saved page</b> in the File menu brings it back.</p>
+    <div class="foot"><button class="link" type="button" data-act="download">Download</button><button class="btn default" type="button" data-act="share">Save…</button></div>`;
+  d.onclick = (e) => {
+    if (e.target === d || e.target.closest('[data-done]')) d.close();
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'share') deliver(file);
+    else if (act === 'download') download(file);
+  };
 }
 
 // A page file: the page as JSON with its original pictures inside.
@@ -226,7 +387,6 @@ async function unpackProject(file) {
   return p;
 }
 
-$('#openFile').addEventListener('click', () => $('#filePicker').click());
 $('#filePicker').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   e.target.value = '';
@@ -249,6 +409,7 @@ async function openProject(id) {
     return;
   }
   doc = p;
+  screen = 'editor';
   $('#projects').hidden = true;
   $('#editor').hidden = false;
   $('#title').textContent = p.name;
@@ -321,16 +482,8 @@ ed.mount($('#board'), $('#stage'), {
   },
 });
 
-$('#back').innerHTML = I.back;
-$('#undo').innerHTML = I.undo;
-$('#redo').innerHTML = I.redo;
-$('#layersBtn').innerHTML = I.layers;
-$('#exportBtn').innerHTML = I.share;
-$('#back').addEventListener('click', () => (location.hash = ''));
-$('#undo').addEventListener('click', () => ed.undo());
-$('#redo').addEventListener('click', () => ed.redo());
-$('#layersBtn').addEventListener('click', () => (sheet === 'layers' ? closeSheet() : openSheet('layers')));
-$('#exportBtn').addEventListener('click', () => openSheet('export'));
+$('#closeBox').addEventListener('click', () => (location.hash = ''));
+$('#zoomBox').addEventListener('click', () => ed.fit());
 $('#emptyAdd').addEventListener('click', () => $('#picker').click());
 $('#title').addEventListener('click', async () => {
   const name = prompt('Name this page', doc.name)?.trim();
@@ -345,8 +498,7 @@ let toolsFor = '';
 function refresh() {
   if (!doc) return;
   const o = ed.selected();
-  $('#undo').disabled = !ed.history.canUndo();
-  $('#redo').disabled = !ed.history.canRedo();
+  renderMenubar();
   $('#empty').hidden = doc.objects.length > 0 || Boolean(sheet);
   if (!o && ['order', 'cut', 'clip', 'pick'].includes(sheet)) closeSheet();
   else if (['layers', 'order', 'clip', 'cut', 'page'].includes(sheet)) renderSheet();
@@ -367,15 +519,14 @@ const TOOLS = {
     ['order', 'Order', () => openSheet('order')],
     ['cut', 'Cut', () => openSheet('cut')],
     ['clip', 'Clip', () => (ed.selected()?.clip ? openSheet('clip') : startPick())],
-    ['duplicate', 'Duplicate', () => ed.duplicate()],
+    ['duplicate', 'Copy', () => ed.duplicate()],
     ['remove', 'Delete', () => ed.remove(), 'danger'],
   ],
 };
 
 function renderTools(key) {
   toolsFor = key;
-  const nav = $('#tools');
-  nav.innerHTML = TOOLS[key].map(([icon, label, , cls], i) =>
+  $('#tools').innerHTML = TOOLS[key].map(([icon, label, , cls], i) =>
     `<button class="tool ${cls || ''}" type="button" data-i="${i}">${I[icon]}<span>${label}</span></button>`).join('');
 }
 
@@ -441,13 +592,12 @@ $('#board').addEventListener('drop', (e) => {
   addBlobs(files.map((f) => ({ blob: f, name: f.name })));
 });
 
-// ---- sheets ----
+// ---- windows over the palette ----
 
-function hint(text, cls = '') {
+function hint(text) {
   const h = $('#hint');
   h.hidden = !text;
   h.textContent = text || '';
-  h.className = `hint ${cls}`;
 }
 
 function openSheet(name) {
@@ -466,9 +616,7 @@ function openSheet(name) {
       onSubject: cutSubject,
     }));
   }
-  if (name === 'export') {
-    out.file = null;
-  }
+  if (name === 'export') out.file = null;
   $('#tools').hidden = true;
   $('#sheet').hidden = false;
   $('#empty').hidden = true;
@@ -490,43 +638,41 @@ function closeSheet() {
   }
 }
 
-const head = (title, done = 'Done') => `<div class="sheet-head"><h2>${title}</h2><button class="primary" type="button" data-done>${done}</button></div>`;
+const done = (label = 'Done') => `<button class="btn default" type="button" data-done>${label}</button>`;
 
 function renderSheet() {
   const s = $('#sheet');
   const o = ed.selected();
-  s.className = `sheet ${sheet === 'cut' ? 'cutting' : ''}`;
+  s.dataset.tint = sheet;
   if (sheet === 'order') {
     const n = doc.objects.length;
     const i = doc.objects.indexOf(o);
-    s.innerHTML = `${head('Order')}
+    s.innerHTML = windowHtml('Order', `
       <div class="row">
-        <button class="chip" type="button" data-order="front" ${i === n - 1 ? 'disabled' : ''}>To the front</button>
-        <button class="chip" type="button" data-order="forward" ${i === n - 1 ? 'disabled' : ''}>Forward</button>
-        <button class="chip" type="button" data-order="backward" ${i === 0 ? 'disabled' : ''}>Backward</button>
-        <button class="chip" type="button" data-order="back" ${i === 0 ? 'disabled' : ''}>To the back</button>
+        <button class="btn" type="button" data-order="front" ${i === n - 1 ? 'disabled' : ''}>To the front</button>
+        <button class="btn" type="button" data-order="forward" ${i === n - 1 ? 'disabled' : ''}>Forward</button>
+        <button class="btn" type="button" data-order="backward" ${i === 0 ? 'disabled' : ''}>Backward</button>
+        <button class="btn" type="button" data-order="back" ${i === 0 ? 'disabled' : ''}>To the back</button>
       </div>
-      <p class="note">${i === n - 1 ? 'On top of everything.' : i === 0 ? 'Under everything.' : `${plural(n - 1 - i, 'picture')} on top of it.`}</p>`;
+      <div class="foot split"><p class="note">${i === n - 1 ? 'On top of everything.' : i === 0 ? 'Under everything.' : `${plural(n - 1 - i, 'picture')} on top of it.`}</p>${done()}</div>`);
   } else if (sheet === 'cut') {
     const tool = ed.E.tool;
     const cutsLeft = o.cuts.length || o.matte;
-    s.innerHTML = `${head('Cut')}
+    s.innerHTML = windowHtml('Cut', `
       <div class="row scroll">${Object.entries(SHAPES).map(([k, v]) =>
-        `<button class="chip ${cut.shape === k ? 'on' : ''}" type="button" data-shape="${k}">${v.label}</button>`).join('')}</div>
-      <div class="row split">
-        <div class="seg" role="group" aria-label="What to cut">
-          <button type="button" data-mode="keep" class="${cut.mode === 'keep' ? 'on' : ''}">Keep inside</button>
-          <button type="button" data-mode="remove" class="${cut.mode === 'remove' ? 'on' : ''}">Cut away</button>
-        </div>
-        ${cutsLeft ? '<button class="link danger" type="button" data-uncut>Remove all cuts</button>' : ''}
+        `<button class="btn ${cut.shape === k ? 'on' : ''}" type="button" data-shape="${k}">${k === 'subject' ? I.subject : ''}${v.label}</button>`).join('')}</div>
+      <div class="radios" role="radiogroup" aria-label="What to cut">
+        ${radio(cut.mode === 'keep', 'Keep inside', 'data-mode="keep"')}
+        ${radio(cut.mode === 'remove', 'Cut away', 'data-mode="remove"')}
       </div>
       ${cut.shape === 'poly' && cut.points ? `<div class="row">
-        <button class="quiet" type="button" data-close ${cut.points < 3 ? 'disabled' : ''}>Close the shape</button>
-        <button class="link" type="button" data-reset>Start over</button></div>` : ''}`;
+        <button class="btn" type="button" data-close ${cut.points < 3 ? 'disabled' : ''}>Close the shape</button>
+        <button class="link" type="button" data-reset>Start over</button></div>` : ''}
+      <div class="foot split">${cutsLeft ? '<button class="btn danger" type="button" data-uncut>Remove all cuts</button>' : '<span></span>'}${done()}</div>`);
     if (tool) Object.assign(tool, { shape: cut.shape, mode: cut.mode });
-    hint(SHAPES[cut.shape].hint[cut.mode], 'cutting');
+    hint(SHAPES[cut.shape].hint[cut.mode]);
   } else if (sheet === 'pick') {
-    s.innerHTML = head('Clip to…', 'Cancel');
+    s.innerHTML = windowHtml('Clip to…', `<p class="note">Tap the picture to clip this one to.</p><div class="foot">${done('Cancel')}</div>`);
     hint('Tap the picture to clip this one to.');
   } else if (sheet === 'clip') {
     const t = o.clip && byId(doc, o.clip.to);
@@ -534,58 +680,46 @@ function renderSheet() {
       closeSheet();
       return;
     }
-    s.innerHTML = `${head('Clip')}
+    s.innerHTML = windowHtml('Clip', `
       <p class="note">“${esc(o.name)}” shows only ${o.clip.invert ? 'outside' : 'inside'} “${esc(t.name)}”.</p>
-      <div class="row split">
-        <div class="seg" role="group" aria-label="Where it shows">
-          <button type="button" data-inv="0" class="${o.clip.invert ? '' : 'on'}">Inside it</button>
-          <button type="button" data-inv="1" class="${o.clip.invert ? 'on' : ''}">Outside it</button>
-        </div>
-        <button class="link danger" type="button" data-release>Release</button>
+      <div class="radios" role="radiogroup" aria-label="Where it shows">
+        ${radio(!o.clip.invert, 'Inside it', 'data-inv="0"')}
+        ${radio(o.clip.invert, 'Outside it', 'data-inv="1"')}
       </div>
-      <div class="row">
-        <button class="chip" type="button" data-target-eye>${t.hidden ? I.eyeOff : I.eye}${t.hidden ? 'Show' : 'Hide'} “${esc(t.name)}”</button>
-        <button class="chip" type="button" data-repick>Clip to another</button>
-      </div>`;
+      ${check(!t.hidden, `Show “${esc(t.name)}”`, 'data-target-eye')}
+      <div class="foot split"><div class="row"><button class="btn danger" type="button" data-release>Release</button><button class="btn" type="button" data-repick>Clip to another</button></div>${done()}</div>`);
   } else if (sheet === 'page') {
-    s.innerHTML = `${head('Page')}
-      <div class="sheet-body">
-        <div class="sizes">${Object.entries(PAGES).map(([k, p]) =>
-          `<button class="size ${doc.page.size === k ? 'on' : ''}" type="button" data-size="${k}">${miniPage(p.w, p.h, 30)}${esc(p.label)}</button>`).join('')}</div>
-        <div class="row">${BACKGROUNDS.map((b) =>
-          `<button class="swatch ${b.color ? '' : 'none'} ${doc.page.bg === b.id ? 'on' : ''}" type="button" data-bg="${b.id}" title="${b.label}" aria-label="${b.label} paper" style="${b.color ? `background:${b.color}` : ''}"></button>`).join('')}
-          <span class="note">${esc(BACKGROUNDS.find((b) => b.id === doc.page.bg)?.label || '')} paper</span></div>
-      </div>`;
+    s.innerHTML = windowHtml('Page', `
+      <div class="sizes">${Object.entries(PAGES).map(([k, p]) =>
+        `<button class="btn size ${doc.page.size === k ? 'on' : ''}" type="button" data-size="${k}">${miniPage(p.w, p.h, 30)}${esc(p.label)}</button>`).join('')}</div>
+      <div class="row">${BACKGROUNDS.map((b) =>
+        `<button class="swatch ${b.color ? '' : 'none'} ${doc.page.bg === b.id ? 'on' : ''}" type="button" data-bg="${b.id}" title="${b.label}" aria-label="${b.label} paper" style="${b.color ? `background:${b.color}` : ''}"></button>`).join('')}</div>
+      <div class="foot split"><p class="note">${esc(BACKGROUNDS.find((b) => b.id === doc.page.bg)?.label || '')} paper</p>${done()}</div>`);
   } else if (sheet === 'layers') {
     const rows = [...doc.objects].reverse();
-    s.innerHTML = `${head('Layers')}<div class="sheet-body">${rows.length ? `<ul class="layers">${rows.map((q) => {
+    s.innerHTML = windowHtml('Layers', `${rows.length ? `<ul class="layers">${rows.map((q) => {
       const t = q.clip && byId(doc, q.clip.to);
       const what = t ? `Clipped to ${esc(t.name)}` : q.cuts.length || q.matte ? 'Cut' : q.hidden ? 'Hidden' : '';
       return `<li class="layer ${q.id === ed.E.sel ? 'on' : ''} ${q.hidden ? 'hidden-obj' : ''}" data-id="${q.id}">
         <span class="grip" aria-label="Drag to reorder">${I.grip}</span>
         <img alt="" src="${tex(q.asset)?.img.src || ''}">
         <span class="label" data-pick><b>${esc(q.name)}</b>${what ? `<small>${what}</small>` : ''}</span>
-        <button class="icon" type="button" data-eye aria-label="${q.hidden ? 'Show' : 'Hide'} ${esc(q.name)}">${q.hidden ? I.eyeOff : I.eye}</button>
+        <button class="eye" type="button" data-eye aria-label="${q.hidden ? 'Show' : 'Hide'} ${esc(q.name)}">${q.hidden ? I.eyeOff : I.eye}</button>
       </li>`;
-    }).join('')}</ul>` : '<p class="note">No pictures on this page yet.</p>'}</div>`;
+    }).join('')}</ul>` : '<p class="note">No pictures on this page yet.</p>'}<div class="foot">${done()}</div>`);
   } else if (sheet === 'export') {
     const { w, h } = doc.page;
     const px = `${Math.round(w * out.scale)} × ${Math.round(h * out.scale)} pixels`;
-    s.innerHTML = `${head('Save as picture')}
-      <div class="row">
-        <div class="seg" role="group" aria-label="Format">
-          <button type="button" data-format="png" class="${out.format === 'png' ? 'on' : ''}">PNG</button>
-          <button type="button" data-format="jpeg" class="${out.format === 'jpeg' ? 'on' : ''}">JPEG</button>
-        </div>
-        <div class="seg" role="group" aria-label="Size">
-          <button type="button" data-scale="1" class="${out.scale === 1 ? 'on' : ''}">Full size</button>
-          <button type="button" data-scale="0.5" class="${out.scale === 0.5 ? 'on' : ''}">Half</button>
-        </div>
+    s.innerHTML = windowHtml('Save as picture', `
+      <div class="radios" role="radiogroup" aria-label="Format">
+        ${radio(out.format === 'png', 'PNG', 'data-format="png"')}${radio(out.format === 'jpeg', 'JPEG', 'data-format="jpeg"')}
+      </div>
+      <div class="radios" role="radiogroup" aria-label="Size">
+        ${radio(out.scale === 1, 'Full size', 'data-scale="1"')}${radio(out.scale === 0.5, 'Half', 'data-scale="0.5"')}
       </div>
       <p class="note">${px}${out.scale === 1 && doc.page.size !== 'story' ? ', 300 dpi for print' : ''}.${doc.page.bg === 'none' && out.format === 'jpeg' ? ' JPEG has no transparency, so the paper turns white.' : ''}</p>
-      ${out.file ? `<div class="result"><img alt="The finished page" src="${out.url}">
-        <div class="row"><button class="primary" type="button" data-share>Save or share</button><button class="link" type="button" data-download>Download</button></div></div>`
-      : '<div class="row"><button class="primary" type="button" data-make>Make the picture</button></div>'}`;
+      ${out.file ? `<div class="result"><img alt="The finished page" src="${out.url}"><div class="row"><button class="link" type="button" data-download>Download</button><button class="btn default" type="button" data-share>Save…</button></div></div>`
+      : `<div class="foot"><button class="btn default" type="button" data-make>Make the picture</button></div>`}`);
   }
 }
 
@@ -700,7 +834,7 @@ $('#sheet').addEventListener('pointerdown', (e) => {
   const li = grip.closest('.layer');
   const rows = [...li.parentElement.children];
   const from = rows.indexOf(li);
-  const step = li.getBoundingClientRect().height + 4;
+  const step = li.getBoundingClientRect().height;
   const y0 = e.clientY;
   li.classList.add('lifted');
   grip.setPointerCapture(e.pointerId);
@@ -726,6 +860,10 @@ $('#sheet').addEventListener('pointerdown', (e) => {
 // ---- keyboard, for a Mac or an iPad with keys ----
 
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && openMenu >= 0) {
+    showMenu(-1);
+    return;
+  }
   if (!doc || $('#editor').hidden || $('#dialog').open || e.target.closest?.('input, textarea')) return;
   const mod = e.metaKey || e.ctrlKey;
   const k = e.key.toLowerCase();
@@ -753,6 +891,7 @@ document.addEventListener('keydown', (e) => {
 // ---- start ----
 
 function route() {
+  showMenu(-1);
   const m = location.hash.match(/^#\/p\/([\w-]+)/);
   if (m) openProject(m[1]);
   else showProjects();
@@ -760,6 +899,7 @@ function route() {
 
 window.addEventListener('hashchange', route);
 store.persist();
+renderMenubar();
 route();
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {

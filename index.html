@@ -5,8 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <title>Paste-up</title>
   <meta name="description" content="Collage on your phone: cut, layer and paste up pictures.">
-  <meta name="theme-color" content="#e8edef" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#1a2024" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#ffffff">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Paste-up">
@@ -14,44 +13,47 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="preload" href="fonts/pixelify-sans-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/pixelify-sans-700.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
+  <nav id="menubar" class="menubar" aria-label="Menus"></nav>
+  <div id="dropdown" class="dropdown" role="menu" hidden></div>
+
   <main id="projects" class="screen projects">
-    <header class="masthead">
-      <h1>Paste-up</h1>
-      <button id="openFile" class="link" type="button">Open a saved page</button>
-    </header>
-    <div id="pageGrid" class="page-grid"></div>
+    <section class="window finder">
+      <div class="titlebar"><h1 class="title">Paste-up</h1></div>
+      <div id="info" class="infobar"></div>
+      <div id="pageGrid" class="icons"></div>
+    </section>
   </main>
 
   <main id="editor" class="screen editor" hidden>
-    <header class="bar top">
-      <button id="back" class="icon" type="button" aria-label="All pages"></button>
+    <div class="titlebar doc-title">
+      <button id="closeBox" class="box close" type="button" aria-label="Close this page"></button>
       <button id="title" class="title" type="button" aria-label="Rename this page"></button>
-      <span class="spacer"></span>
-      <button id="undo" class="icon" type="button" aria-label="Undo"></button>
-      <button id="redo" class="icon" type="button" aria-label="Redo"></button>
-      <button id="layersBtn" class="icon" type="button" aria-label="Layers"></button>
-      <button id="exportBtn" class="icon" type="button" aria-label="Save as picture"></button>
-    </header>
+      <button id="zoomBox" class="box zoom" type="button" aria-label="Fit the page on screen"></button>
+    </div>
     <div id="board" class="board">
       <canvas id="stage"></canvas>
-      <p id="hint" class="hint" hidden></p>
+      <p id="hint" class="balloon hint" hidden></p>
       <div id="empty" class="empty" hidden>
         <p>An empty page. Add a picture to start.</p>
-        <button id="emptyAdd" class="primary" type="button">Add pictures</button>
+        <button id="emptyAdd" class="btn default" type="button">Add pictures</button>
       </div>
-      <div id="busy" class="busy" hidden><span></span></div>
+      <div id="busy" class="busy" hidden>
+        <div class="window"><div class="window-body"><span id="busyText"></span><div class="pole"></div></div></div>
+      </div>
     </div>
-    <section id="sheet" class="sheet" hidden></section>
-    <nav id="tools" class="bar tools" aria-label="Tools"></nav>
+    <section id="sheet" class="window sheet" hidden></section>
+    <nav id="tools" class="palette" aria-label="Tools"></nav>
   </main>
 
   <dialog id="dialog" class="dialog"></dialog>
   <input id="picker" type="file" accept="image/*" multiple hidden>
   <input id="filePicker" type="file" hidden>
-  <div id="toast" class="toast" role="status" hidden></div>
+  <div id="toast" class="balloon tail toast" role="status" hidden></div>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

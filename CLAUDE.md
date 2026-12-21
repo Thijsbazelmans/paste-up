@@ -17,14 +17,25 @@ Collage editor for the phone, a static web app. Owner's notes for Claude.
 
 | file | does |
 |---|---|
-| `js/main.js` | screens, toolbar, sheets, import, export, saving |
-| `js/editor.js` | view, selection, gestures, every change to the document, undo |
+| `js/main.js` | screens, menu bar, tool palette, windows (sheets), import, export, saving |
+| `js/editor.js` | view, selection, gestures, every change to the document, undo; draws the page on `#stage` and the selection and tools on an overlay canvas |
 | `js/doc.js` | document model and geometry (page ↔ object ↔ 0..1 picture coordinates) |
 | `js/render.js` | drawing: cuts are canvas clips, a clip to an object is a composite |
 | `js/cut.js` | the cutting and picking tools |
 | `js/subject.js` | Subject cut-out: MediaPipe Interactive Segmenter (MagicTouch, Apache 2.0), pinned `@mediapipe/tasks-vision@1.5.0` from jsDelivr, model from Hugging Face; the result is stored as a matte asset |
 | `js/images.js` | import, decoding, alpha maps for hit tests, matte textures |
+| `js/theme.js` | colour schemes (Lagoon, 1-bit, Platinum, Night): CSS variables, desktop patterns, pixel button frames as SVG `border-image`s |
+| `js/icons.js` | 16 × 16 pixel icons, drawn from ASCII bitmaps |
 | `js/store.js` | IndexedDB: projects, assets (original + ≤2048 px working copy), thumbs |
+
+## The look
+
+An old Mac application: menu bar, windows with striped title bars, pixel buttons
+(9-slice `border-image`s made per scheme in `theme.js`), Balloon Help for hints and
+messages, a patterned desktop. One old screen pixel is 2 CSS px (`PX`). Type is
+Pixelify Sans (SIL OFL, `fonts/`, licence in `fonts/OFL.txt`). Off the page, pictures
+are dithered into the desktop pattern; the selection is marching ants (still when
+reduced motion is on). No Apple logo, Apple fonts or other Apple marks.
 
 Non-destructive: an object keeps `cuts` (polygons in 0..1 picture space, `keep` or
 `remove`, applied in order), `matte` (an alpha image asset) and `clip`
