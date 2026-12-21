@@ -1017,8 +1017,17 @@ export function setLink(id, on) {
   commit();
 }
 
-export function unlinkAll() {
-  for (const o of E.doc.objects) delete o.link;
+// The All buttons in Layers: link or unlink every layer, show or hide every layer.
+export function linkAll(on) {
+  for (const o of E.doc.objects) {
+    if (on) o.link = true;
+    else delete o.link;
+  }
+  commit();
+}
+
+export function showAll(on) {
+  for (const o of E.doc.objects) o.hidden = !on;
   commit();
 }
 

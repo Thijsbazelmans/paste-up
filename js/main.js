@@ -811,7 +811,15 @@ function renderSheet() {
   } else if (sheet === 'layers') {
     const rows = [...doc.objects].reverse();
     const linked = rows.filter((q) => q.link).length;
-    s.innerHTML = windowHtml('Layers', `${rows.length ? `<ul class="layers">${rows.map((q) => {
+    // one click on All: if some are linked, unlink them all, else link them all;
+    // if some are hidden, show them all, else hide them all
+    const hidden = rows.filter((q) => q.hidden).length;
+    const head = `<div class="layers-head">
+      <span class="count">${plural(rows.length, 'layer')}</span>
+      <button class="all" type="button" data-link-all="${linked ? 0 : 1}" aria-label="${linked ? 'Unlink all layers' : 'Link all layers'}" title="${linked ? 'Unlink all' : 'Link all'}">All</button>
+      <button class="all" type="button" data-show-all="${hidden ? 1 : 0}" aria-label="${hidden ? 'Show all layers' : 'Hide all layers'}" title="${hidden ? 'Show all' : 'Hide all'}">All</button>
+    </div>`;
+    s.innerHTML = windowHtml('Layers', `${rows.length ? `<div class="list">${head}<ul class="layers">${rows.map((q) => {
       const t = q.clip && byId(doc, q.clip.to);
       const blend = q.blend && BLENDS.find((b) => b.id === q.blend)?.label;
       const what = [t ? `Clipped to ${esc(t.name)}` : q.cuts.length || q.matte ? 'Cut' : q.hidden ? 'Hidden' : '', blend]
@@ -823,9 +831,9 @@ function renderSheet() {
         <button class="chain ${q.link ? 'on' : ''}" type="button" data-link aria-pressed="${Boolean(q.link)}" aria-label="Link ${esc(q.name)}">${q.link ? I.link : I.unlink}</button>
         <button class="eye" type="button" data-eye aria-label="${q.hidden ? 'Show' : 'Hide'} ${esc(q.name)}">${q.hidden ? I.eyeOff : I.eye}</button>
       </li>`;
-    }).join('')}</ul>` : '<p class="note">No pictures on this page yet.</p>'}
-      <div class="foot split">${linked > 1 ? `<button class="link" type="button" data-unlink-all>Unlink all</button>`
-        : `<p class="note">${linked ? 'Link one more to move them as one.' : rows.length > 1 ? 'Linked layers move, scale and turn as one.' : ''}</p>`}${done()}</div>`);
+    }).join('')}</ul></div>` : '<p class="note">No pictures on this page yet.</p>'}
+      <div class="foot split"><p class="note">${linked === 1 ? 'Link one more to move them as one.'
+        : linked ? `${plural(linked, 'layer')} move, scale and turn as one.` : rows.length > 1 ? 'Linked layers move, scale and turn as one.' : ''}</p>${done()}</div>`);
   } else if (sheet === 'export') {
     const { w, h } = doc.page;
     const px = `${Math.round(w * out.scale)} × ${Math.round(h * out.scale)} pixels`;
@@ -881,7 +889,8 @@ $('#sheet').addEventListener('click', async (e) => {
   else if ('link' in d) {
     const id = t.closest('[data-id]').dataset.id;
     ed.setLink(id, !byId(doc, id).link);
-  } else if ('unlinkAll' in d) ed.unlinkAll();
+  } else if (d.linkAll) ed.linkAll(d.linkAll === '1');
+  else if (d.showAll) ed.showAll(d.showAll === '1');
   else if ('eye' in d) {
     const id = t.closest('[data-id]').dataset.id;
     ed.setHidden(id, !byId(doc, id).hidden);

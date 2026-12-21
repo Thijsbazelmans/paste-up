@@ -30,7 +30,8 @@ Tip: in Photos, touch and hold the subject of a photo, choose **Copy**, then
 | Zoom the page | pinch on an empty part of the board; double-tap the board to fit the page |
 | Flip | Flip ↔ and Flip ↕ mirror across the page |
 | Order | Order, or drag rows in Layers (top of the list is on top) |
-| Link | the chain on a row in Layers. Linked layers move, scale and turn as one: grab any of them and the rest follow (they show a dashed outline and a chain tag). Everything else (cuts, look, flips, order) stays per layer. **Unlink all** undoes every link |
+| Link | the chain on a row in Layers. Linked layers move, scale and turn as one: grab any of them and the rest follow (they show a dashed outline and a chain tag). Everything else (cuts, look, flips, order) stays per layer |
+| All | the two **All** buttons at the top of Layers, over the chains and the eyes. If some layers are linked, All unlinks them all; click again to link every layer. If some are hidden, All shows them all; click again to hide every layer |
 | Cut out the subject | **Subject** in Cut: tap the thing you want (or draw loosely around it) and a small model on the phone finds its outline. The first time it downloads about 45 MB; after that it works offline |
 | Cut | Freehand, rectangle, ellipse or polygon; **Keep inside** or **Cut away**. Everything inside a keep shape shows (draw three boxes and you get three windows, apart or overlapping), and everything inside a cut-away shape goes. The cut-away part shows as a ghost while cutting. **Remove all cuts** brings the whole picture back |
 | Adjust a cut | right after drawing it, or tap it with **Adjust**: drag a corner to resize, the knob to turn, the middle to move. A polygon's points can be dragged; drag a small square to add a point, tap a point twice to remove it. With **Adjust**, the radio buttons switch the chosen cut between keeping and cutting away, and **Delete this cut** takes it off |

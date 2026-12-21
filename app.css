@@ -237,6 +237,11 @@ svg.px { width: 32px; height: 32px; flex: none; display: block; }
 .layer .label { flex: 1; min-width: 0; display: flex; flex-direction: column; cursor: pointer; }
 .layer .label b { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .layer .label small { font-size: 14px; }
+/* a header over the list: All above the chain and eye columns */
+.layers-head { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 0; border: var(--line); border-bottom: 0; background: var(--face); }
+.layers-head .count { flex: 1; padding-left: 10px; font-size: 14px; }
+.layers-head .all { width: 36px; padding: 1px 0 2px; font-size: 14px; font-weight: 700; background: var(--paper); border: var(--line); box-shadow: var(--drop); }
+.layers-head .all:active { background: var(--ink); color: var(--paper); box-shadow: none; }
 .layer .eye, .layer .chain { padding: 4px; }
 .layer .eye svg.px, .layer .chain svg.px { width: 28px; height: 28px; }
 .layer .chain:not(.on) { color: var(--grey); }
