@@ -13,6 +13,21 @@ export function canvas(w, h) {
 }
 
 // iOS keeps canvas memory around until the canvas is shrunk.
+// Can this device make a canvas of this size? Every iPhone can up to 4096 × 4096.
+export function canHold(w, h) {
+  if (w * h <= 4096 * 4096) return true;
+  const c = canvas(w, h);
+  try {
+    const x = c.getContext('2d');
+    x.fillRect(w - 1, h - 1, 1, 1);
+    return x.getImageData(w - 1, h - 1, 1, 1).data[3] === 255;
+  } catch {
+    return false;
+  } finally {
+    release(c);
+  }
+}
+
 export function release(c) {
   c.width = c.height = 1;
 }

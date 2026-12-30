@@ -18,9 +18,23 @@ export const PAGES = {
   a5: { label: 'A5 portrait', note: 'The zine page', w: 1748, h: 2480 },
   a5l: { label: 'A5 landscape', note: 'A zine spread is two of these', w: 2480, h: 1748 },
   a4: { label: 'A4 portrait', w: 2480, h: 3508 },
-  square: { label: 'Square', w: 2400, h: 2400 },
+  p4x5: { label: '4 × 5', note: '8 × 10 inches', w: 2400, h: 3000 },
+  square: { label: '1 × 1', note: 'Square, 8 × 8 inches', w: 2400, h: 2400 },
   story: { label: 'Story', note: '9:16, for a phone screen', w: 1440, h: 2560 },
 };
+
+// Any other size: page.size is 'custom', with its own w and h.
+export const DPI = 300;
+const SIDE = [DPI / 2, 8192];
+const AREA = 17.5e6; // 11 × 17 inches and A3 just fit
+
+// What is wrong with a page of w by h pixels, or null.
+export function sizeProblem(w, h) {
+  if (!(w > 0 && h > 0)) return 'Fill in a width and a height.';
+  if (Math.min(w, h) < SIDE[0]) return `Too small: at least ${SIDE[0]} pixels, half an inch, each way.`;
+  if (Math.max(w, h) > SIDE[1] || w * h > AREA) return 'Too big for a phone. 11 × 17 inches just fits.';
+  return null;
+}
 
 export const BACKGROUNDS = [
   { id: 'white', label: 'White', color: '#ffffff' },
@@ -32,8 +46,9 @@ export const BACKGROUNDS = [
 
 export const bgColor = (page) => BACKGROUNDS.find((b) => b.id === page.bg)?.color ?? '#ffffff';
 
-export function newProject(size = 'a5', name) {
-  const p = PAGES[size] || PAGES.a5;
+// size: a key of PAGES, or 'custom' with { w, h }
+export function newProject(size = 'a5', name, own = null) {
+  const p = (size === 'custom' && own) || PAGES[size] || PAGES.a5;
   const now = Date.now();
   return { id: uid(), name: name || 'Untitled page', page: { size, w: p.w, h: p.h, bg: 'white' }, objects: [], created: now, updated: now };
 }

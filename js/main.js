@@ -2,10 +2,10 @@
 // tool palette and windows.
 import { I } from './icons.js';
 import * as store from './store.js';
-import { importBlob, toBlob, release, tex, ready } from './images.js';
+import { importBlob, toBlob, release, tex, ready, canHold } from './images.js';
 import * as ed from './editor.js';
 import { cutTool, pickTool, SHAPES } from './cut.js';
-import { newProject, PAGES, BACKGROUNDS, byId } from './doc.js';
+import { newProject, PAGES, DPI, sizeProblem, BACKGROUNDS, byId } from './doc.js';
 import { renderPage, BLENDS } from './render.js';
 import { FONTS, INKS, STRIPS, inkColor, rasterText, refitText, loadFont, onOffer } from './text.js';
 import { SAMPLES } from './samples.js';
@@ -18,7 +18,7 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const slug = (s) => String(s || 'page').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'page';
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const VERSION = '1.5';
+const VERSION = '1.6';
 
 let screen = 'projects';
 let doc = null; // the page being edited
@@ -237,6 +237,9 @@ function miniPage(w, h, max = 40) {
   return `<i style="width:${Math.round(w * k)}px;height:${Math.round(h * k)}px"></i>`;
 }
 
+// Sizes in figures that can be told apart: a 5 in the app's own face reads as an S.
+const sized = (s) => esc(s).replace(/\d+ × \d+/, '<span class="fig">$&</span>');
+
 async function showProjects() {
   await leaveEditor();
   screen = 'projects';
@@ -278,6 +281,9 @@ $('#pageGrid').addEventListener('click', (e) => {
 function dialog(title, body, onClick) {
   const d = $('#dialog');
   d.innerHTML = `<div class="window"><div class="titlebar"><button class="box close" type="button" data-done aria-label="Close"></button><h2 class="title">${title}</h2></div>${body}</div>`;
+  d.className = 'dialog';
+  d.oninput = null;
+  d.onkeydown = null;
   d.onclick = (e) => {
     if (e.target === d || e.target.closest('[data-done]')) d.close();
     else onClick(e, d);
@@ -287,16 +293,94 @@ function dialog(title, body, onClick) {
 }
 
 function newPageDialog() {
+  loadFont('vt323');
   dialog('New page', `<div class="window-body"><div class="sizes">${Object.entries(PAGES).map(([k, p]) =>
-    `<button class="btn size" type="button" data-size="${k}">${miniPage(p.w, p.h)}${esc(p.label)}${p.note ? `<small>${esc(p.note)}</small>` : ''}</button>`).join('')}</div></div>`,
+    `<button class="btn size" type="button" data-size="${k}">${miniPage(p.w, p.h)}${sized(p.label)}${p.note ? `<small>${sized(p.note)}</small>` : ''}</button>`).join('')}
+    <button class="btn own" type="button" data-own>Custom size…</button></div></div>`,
   async (e, d) => {
+    const make = async (size, own) => {
+      const p = newProject(size, undefined, own);
+      await store.projects.put(p);
+      location.hash = `#/p/${p.id}`;
+    };
     const b = e.target.closest('[data-size]');
-    if (!b) return;
+    if (!b && !e.target.closest('[data-own]')) return;
     d.close();
-    const p = newProject(b.dataset.size);
-    await store.projects.put(p);
-    location.hash = `#/p/${p.id}`;
+    if (b) make(b.dataset.size);
+    else sizeDialog(lastOwn(), 'Make the page', (own) => make('custom', own));
   });
+}
+
+// The custom size used last, on this device.
+const OWN = 'paste-up-size';
+function lastOwn() {
+  try {
+    const own = JSON.parse(localStorage.getItem(OWN));
+    if (!sizeProblem(own.w, own.h)) return own;
+  } catch { /* none yet */ }
+  return { w: 5 * DPI, h: 7 * DPI, unit: 'in' };
+}
+
+const inInches = (px) => `${Number((px / DPI).toFixed(2))}`;
+
+// Asks for a width and a height, in pixels or inches; the page itself is in pixels.
+function sizeDialog({ w, h, unit = lastOwn().unit }, button, run) {
+  const text = (px) => (!(px > 0) ? '' : unit === 'in' ? `${Number((px / DPI).toFixed(3))}` : `${px}`);
+  const field = (key, label) => `<label class="field"><span>${label}</span><input type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" data-side="${key}"></label>`;
+  const d = dialog('Custom size', `<div class="window-body">
+      <div class="own-size">${field('w', 'Width')}<span>×</span>${field('h', 'Height')}<span class="preview" aria-hidden="true"></span></div>
+      <div class="radios units" role="radiogroup" aria-label="Measured in"></div>
+      <p class="note figures" role="status"></p>
+      <div class="foot"><button class="btn" type="button" data-done>Cancel</button><button class="btn default" type="button" data-go>${button}</button></div>
+    </div>`, (e) => {
+    const u = e.target.closest('[data-unit]')?.dataset.unit;
+    if (u && u !== unit) {
+      unit = u;
+      fill();
+    } else if (e.target.closest('[data-go]')) go();
+  });
+  d.classList.add('high'); // so that the keyboard doesn't cover it
+  const inputs = [...d.querySelectorAll('[data-side]')];
+  const update = () => {
+    const wrong = sizeProblem(w, h);
+    d.querySelector('.note').textContent = wrong || (unit === 'in' ? `${w} × ${h} pixels, at ${DPI} dpi.` : `${inInches(w)} × ${inInches(h)} inches, at ${DPI} dpi.`);
+    d.querySelector('[data-go]').disabled = Boolean(wrong);
+    d.querySelector('.preview').innerHTML = wrong ? '' : miniPage(w, h, 44);
+  };
+  const fill = () => {
+    d.querySelector('.units').innerHTML = `${radio(unit === 'px', 'Pixels', 'data-unit="px"')}${radio(unit === 'in', 'Inches', 'data-unit="in"')}`;
+    inputs[0].value = text(w);
+    inputs[1].value = text(h);
+    update();
+  };
+  const go = () => {
+    if (sizeProblem(w, h)) return;
+    if (!canHold(w, h)) {
+      d.querySelector('.note').textContent = 'This device can’t hold a page that big. 13 × 13 inches always fits.';
+      return;
+    }
+    try {
+      localStorage.setItem(OWN, JSON.stringify({ w, h, unit }));
+    } catch { /* a private window: it isn't remembered */ }
+    d.close();
+    run({ w, h });
+  };
+  d.oninput = (e) => {
+    // a comma is a decimal point on many keyboards
+    const n = Number(e.target.value.trim().replace(',', '.'));
+    const px = Number.isFinite(n) ? Math.round(unit === 'in' ? n * DPI : n) : 0;
+    if (e.target.dataset.side === 'w') w = px;
+    else h = px;
+    update();
+  };
+  d.onkeydown = (e) => {
+    if (e.key !== 'Enter' || !e.target.matches('[data-side]')) return;
+    e.preventDefault();
+    if (e.target === inputs[0]) inputs[1].focus();
+    else go();
+  };
+  for (const i of inputs) i.addEventListener('focus', () => setTimeout(() => i.select()));
+  fill();
 }
 
 async function pageMenu(id) {
@@ -1021,9 +1105,11 @@ function renderSheet() {
       ${check(!t.hidden, `Show “${esc(t.name)}”`, 'data-target-eye')}
       <div class="foot split"><div class="row"><button class="btn danger" type="button" data-release>Release</button><button class="btn" type="button" data-repick>Clip to another</button></div>${done()}</div>`);
   } else if (sheet === 'page') {
+    loadFont('vt323'); // for `sized`
     s.innerHTML = windowHtml('Page', `
       <div class="sizes">${Object.entries(PAGES).map(([k, p]) =>
-        `<button class="btn size ${doc.page.size === k ? 'on' : ''}" type="button" data-size="${k}">${miniPage(p.w, p.h, 30)}${esc(p.label)}</button>`).join('')}</div>
+        `<button class="btn size ${doc.page.size === k ? 'on' : ''}" type="button" data-size="${k}">${miniPage(p.w, p.h, 30)}${sized(p.label)}</button>`).join('')}
+        <button class="btn own ${doc.page.size === 'custom' ? 'on' : ''}" type="button" data-own>${doc.page.size === 'custom' ? sized(`Custom: ${doc.page.w} × ${doc.page.h} pixels`) : 'Custom size…'}</button></div>
       <div class="row">${BACKGROUNDS.map((b) =>
         `<button class="swatch ${b.color ? '' : 'none'} ${doc.page.bg === b.id ? 'on' : ''}" type="button" data-bg="${b.id}" title="${b.label}" aria-label="${b.label} paper" style="${b.color ? `background:${b.color}` : ''}"></button>`).join('')}</div>
       <div class="foot split"><p class="note">${esc(BACKGROUNDS.find((b) => b.id === doc.page.bg)?.label || '')} paper</p>${done()}</div>`);
@@ -1121,6 +1207,10 @@ $('#sheet').addEventListener('click', async (e) => {
     ed.setHidden(target.id, !target.hidden);
   } else if ('repick' in d) startPick();
   else if (d.size) ed.setPage(d.size);
+  else if ('own' in d) {
+    const now = doc.page.size === 'custom' ? { w: doc.page.w, h: doc.page.h } : lastOwn();
+    sizeDialog(now, 'Change the page', (own) => ed.setPage('custom', own));
+  }
   else if (d.bg) ed.setBackground(d.bg);
   else if ('lock' in d) {
     const id = t.closest('[data-id]').dataset.id;

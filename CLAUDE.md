@@ -64,6 +64,10 @@ few frames no longer use them. While a slider moves a version of at most 800 px 
 made; a quarter of a second after it rests, the full one. Pixels, not `ctx.filter`:
 Safari has that only from iOS 18.
 
+`page` is `{size, w, h, bg}`, `size` a key of `PAGES` or `'custom'`; always use `w` and `h`.
+`sizeProblem` has the limits, `canHold` tries a canvas above 4096 x 4096 for real. Figures
+that matter go through `sized` or `--figures` (VT323): Pixelify Sans' 5 reads as an S.
+
 `locked: true` keeps a layer out of `topAt`, so touches go through it, and out of
 moves, links and nudges. It can be selected from Layers; the buttons still work on it.
 A drag moves the selected layer even under others, a tap selects what is on top.

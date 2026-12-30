@@ -967,8 +967,8 @@ export function otherAt(page) {
   return null;
 }
 
-export function setPage(size) {
-  const p = PAGES[size];
+export function setPage(size, own = null) {
+  const p = size === 'custom' ? own : PAGES[size];
   if (!p) return;
   const dx = (p.w - E.doc.page.w) / 2;
   const dy = (p.h - E.doc.page.h) / 2;

@@ -57,7 +57,10 @@ Pages save themselves on the device. Storage in a browser is not a backup:
 
 ## Page sizes
 
-A5 portrait (the zine page) and landscape, A4, square and a 9:16 story, at 300 dpi.
+A5 portrait (the zine page) and landscape, A4, 4 × 5, 1 × 1 and a 9:16 story, at 300 dpi.
+**Custom size…** takes any width and height, in pixels or in inches at 300 dpi, from half
+an inch to 11 × 17 inches (A3 fits too). It remembers the last one. The **Page** button
+changes the size of a page you are working on; the pictures stay around its middle.
 Paper: white, newsprint, kraft, black or transparent.
 
 ## Working on it
