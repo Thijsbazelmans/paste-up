@@ -24,6 +24,7 @@ Collage editor for the phone, a static web app. Owner's notes for Claude.
 | `js/clips.js` | cuts as canvas clip paths (shared by drawing and edges) |
 | `js/effects.js` | tone, brightness, contrast and saturation (lookup tables; the photocopy is stretched per picture) and edges (paper margin by dilation, torn margin from a distance field plus noise, shadow by blur) |
 | `js/text.js` | text layers: faces and fetching them, inks, strips; layout at 100 units to the em; drawn at the size shown |
+| `js/wheel.js` | the 256 ink colours (16 hues x 3 strengths x 5 brightnesses, 16 greys) and drawing the wheel |
 | `js/samples.js` | made by `tools/fonts.py`: the names of the fetched faces as outlines, for the Font list |
 | `js/cut.js` | the cutting, adjusting and picking tools; the geometry of cut frames |
 | `js/subject.js` | Subject cut-out: MediaPipe Interactive Segmenter (MagicTouch, Apache 2.0), pinned `@mediapipe/tasks-vision@1.5.0` from jsDelivr, model from Hugging Face; the result is stored as a matte asset |
@@ -69,13 +70,16 @@ A drag moves the selected layer even under others, a tap selects what is on top.
 
 `link: true` puts a layer in the page's one linked set: every gesture (move, scale,
 turn, pinch) and nudge applies the same transform to all of them, around the grabbed
-layer's pivot (`grab`/`apply` in `editor.js`). Flips, cuts, looks and order stay per
-layer; a copy is not linked or locked.
+layer's pivot (`grab`/`apply` in `editor.js`). `flip` mirrors them all around the middle
+of the set. Cuts, looks and order stay per layer; a copy is not linked or locked.
 
 A text layer is `{type: 'text', text, font, bold, ink, strip, align}` with no `asset`;
 `w`/`h` are its layout at 100 units to the em (`layoutText` after every change) and `s`
 scales it like a picture. Hit tests use its whole box. Anything that walks `o.asset`
 must skip text layers. Text takes every tool a picture does, with its words on top.
+`ink` is an id from `INKS` or a colour, `'#rrggbb'`. While a finger is on the wheel, `setText`
+with `live` changes the words without a step in the history; letting go is the step.
+
 Typefaces are in `FONTS`. One with a `file` is in `fonts/more` and is fetched when picked
 or when a page uses it (`loadFont`; `textTexture` draws nothing while it is on its way,
 a stand-in when it can't be had); `sw.js` keeps those in their own cache across updates.

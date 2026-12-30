@@ -218,15 +218,13 @@ function draw() {
   ctx.rect(sx, sy, sw, sh);
   ctx.fill('evenodd');
 
-  // a black frame and a hard shadow, one and two old pixels wide
+  // a frame, one old pixel wide
   const px = Math.max(1, Math.round(PX * dpr));
   ctx.fillStyle = colors.ink;
   ctx.beginPath();
   ctx.rect(sx - px, sy - px, sw + 2 * px, sh + 2 * px);
   ctx.rect(sx, sy, sw, sh);
   ctx.fill('evenodd');
-  ctx.fillRect(sx + sw + px, sy + px, 2 * px, sh + px);
-  ctx.fillRect(sx + px, sy + sh + px, sw + 2 * px, 2 * px);
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   cropMarks(Math.round(v.x), Math.round(v.y), Math.round(doc.page.w * v.z), Math.round(doc.page.h * v.z));
@@ -848,17 +846,21 @@ export function addObjects(list) {
   commit();
 }
 
-// Flips are across the page's axes, around the middle of what shows.
+// Flips are across the page's axes, around the middle of what shows. Linked layers
+// flip as one piece, around the middle of them all.
 export function flip(axis) {
   const o = selected();
   if (!o) return;
-  const before = centre(o);
-  o.r = -o.r;
-  if (axis === 'x') o.fx = !o.fx;
-  else o.fy = !o.fy;
-  const after = centre(o);
-  o.x += before[0] - after[0];
-  o.y += before[1] - after[1];
+  const all = [o, ...linkedWith(o)];
+  const seen = all.filter((q) => !q.hidden);
+  const at = (seen.length ? seen : all).flatMap(corners).map((c) => c[axis === 'x' ? 0 : 1]);
+  const middle = (Math.min(...at) + Math.max(...at)) / 2;
+  const key = axis === 'x' ? 'fx' : 'fy';
+  for (const q of all) {
+    q[axis] = 2 * middle - q[axis];
+    q.r = -q.r;
+    q[key] = !q[key];
+  }
   commit();
 }
 
@@ -1016,17 +1018,19 @@ export function addText() {
 
 // Typing changes the text at once; it goes into the history a moment after the last key.
 let textTimer = null;
-export function setText(patch, { typing = false } = {}) {
+// `live`: under a moving finger; nothing goes into the history until a call without it.
+export function setText(patch, { typing = false, live = false } = {}) {
   const o = selected();
   if (o?.type !== 'text') return;
   Object.assign(o, patch);
   layoutText(o);
-  if (!typing) {
+  if (!typing && !live) {
     settleText();
     commit();
     return;
   }
   requestDraw();
+  if (live) return;
   clearTimeout(textTimer);
   textTimer = setTimeout(settleText, 700);
 }

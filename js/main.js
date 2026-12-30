@@ -7,8 +7,9 @@ import * as ed from './editor.js';
 import { cutTool, pickTool, SHAPES } from './cut.js';
 import { newProject, PAGES, BACKGROUNDS, byId } from './doc.js';
 import { renderPage, BLENDS } from './render.js';
-import { FONTS, INKS, STRIPS, rasterText, refitText, loadFont, onOffer } from './text.js';
+import { FONTS, INKS, STRIPS, inkColor, rasterText, refitText, loadFont, onOffer } from './text.js';
 import { SAMPLES } from './samples.js';
+import { BRIGHTNESSES, GREYS, colorAt, placeOf, cellAt, drawWheel } from './wheel.js';
 import { TONES, ADJUST_RANGE, EDGES, SHADOWS, EDGE_RANGE, edgeOf, shadowOf } from './effects.js';
 import { findSubject, newMatte, isLoaded } from './subject.js';
 import { THEMES, applyTheme, startTheme, theme, onTheme } from './theme.js';
@@ -17,7 +18,7 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const slug = (s) => String(s || 'page').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'page';
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const VERSION = '1.4';
+const VERSION = '1.5';
 
 let screen = 'projects';
 let doc = null; // the page being edited
@@ -523,7 +524,7 @@ $('#title').addEventListener('click', async () => {
 
 // Always there while a layer is selected. The windows about that layer have Done as
 // their way out, and need the room to show it.
-const ABOUT_LAYER = ['look', 'text', 'font', 'order', 'cut', 'clip', 'pick'];
+const ABOUT_LAYER = ['look', 'text', 'font', 'ink', 'order', 'cut', 'clip', 'pick'];
 const showDeselect = () => ($('#deselect').hidden = !ed.selected() || ABOUT_LAYER.includes(sheet));
 
 let toolsFor = '';
@@ -537,8 +538,8 @@ function refresh() {
   renderMenubar();
   $('#empty').hidden = doc.objects.length > 0 || Boolean(sheet);
   if (!o && ABOUT_LAYER.includes(sheet)) closeSheet();
-  else if (['text', 'font'].includes(sheet) && o.type !== 'text') closeSheet();
-  else if (['layers', 'order', 'clip', 'cut', 'page', 'look', 'text', 'font'].includes(sheet)) renderSheet();
+  else if (['text', 'font', 'ink'].includes(sheet) && o.type !== 'text') closeSheet();
+  else if (['layers', 'order', 'clip', 'cut', 'page', 'look', 'text', 'font', 'ink'].includes(sheet)) renderSheet();
   const key = toolKey();
   if (key !== toolsFor) renderTools(key);
   showDeselect();
@@ -848,10 +849,68 @@ async function pickFont(id) {
   markFonts(now);
 }
 
+// The Ink window: a colour wheel, a column for how light the colour is, a row of greys.
+const WHEEL = 50; // pixels across, each 4 CSS px
+let place = null; // where on the wheel we are: { hue, ring, level }
+
+const chip = (what) => `<button type="button" data-${what}></button>`;
+const inkWindow = () => `
+  <div class="inks">
+    <canvas class="wheel" tabindex="0" role="img" aria-label="Colour wheel. The arrow keys move over it."></canvas>
+    <div class="levels" role="group" aria-label="Brightness">${Array.from({ length: BRIGHTNESSES }, (_, i) => chip(`level="${i}"`)).join('')}</div>
+    <div class="greys" role="group" aria-label="Greys">${GREYS.map((g) => chip(`grey="${g}"`)).join('')}</div>
+  </div>
+  <div class="foot"><button class="btn default" type="button" data-sheet="text">Done</button></div>`;
+
+function markInk(o) {
+  const color = inkColor(o.ink);
+  // greys that aren't on the wheel, and inks from the row, open at the nearest place
+  if (!place || colorAt(place) !== color) place = placeOf(color, place?.level);
+  const s = $('#sheet');
+  drawWheel(s.querySelector('.wheel'), WHEEL, { level: place.level, on: color, rim: getComputedStyle(s).getPropertyValue('--ink').trim() });
+  for (const b of s.querySelectorAll('.inks button')) {
+    const c = b.dataset.grey || colorAt({ ...place, level: Number(b.dataset.level) });
+    b.style.background = c;
+    b.classList.toggle('on', c === color);
+    b.classList.toggle('dark', parseInt(c.slice(3, 5), 16) < 110);
+    b.setAttribute('aria-label', c);
+    b.setAttribute('aria-pressed', c === color);
+  }
+}
+
+function setInk(color, live = false) {
+  ed.setText({ ink: color }, { live });
+  if (live) markInk(ed.selected());
+}
+
+// The ink under a finger that came down in `part` of the window.
+function inkUnder(part, e) {
+  if (part.matches('.wheel')) {
+    const b = part.getBoundingClientRect();
+    const r = (b.width / 2) * (1 - 2 / WHEEL); // without the rim
+    place = { ...place, ...cellAt((e.clientX - b.left - b.width / 2) / r, (e.clientY - b.top - b.height / 2) / r) };
+    return colorAt(place);
+  }
+  const b = part.getBoundingClientRect();
+  const n = part.children.length;
+  const along = part.matches('.levels') ? (e.clientY - b.top) / b.height : (e.clientX - b.left) / b.width;
+  const d = part.children[Math.min(n - 1, Math.max(0, Math.floor(along * n)))].dataset;
+  if (d.level) place = { ...place, level: Number(d.level) };
+  return d.grey || colorAt(place);
+}
+
+// A small wheel to open the window with; its middle is the ink, if it came from there.
+function wheelButton(o) {
+  const own = o.ink?.[0] === '#';
+  const c = document.createElement('canvas');
+  drawWheel(c, 16, { rim: 'transparent', hub: own ? o.ink : null });
+  return `<button class="swatch more ${own ? 'on' : ''}" type="button" data-wheel title="Any colour" aria-label="Any colour, on a wheel" style="background-image:url(${c.toDataURL()})"></button>`;
+}
+
 function textControls(o) {
   return `
     <div class="group"><span class="cap">Font</span><button class="popup" type="button" data-fonts aria-haspopup="listbox" aria-label="Font: ${(FONTS[o.font] || FONTS.grotesk).label}">${inFace(FONTS[o.font] ? o.font : 'grotesk')}</button></div>
-    ${group('Ink', swatches(INKS, 'ink', o.ink, 'ink'), false)}
+    ${group('Ink', swatches(INKS, 'ink', o.ink, 'ink') + wheelButton(o), false)}
     ${group('Strip', swatches(STRIPS, 'strip', o.strip, 'strip of paper'), false)}
     <div class="row" role="group" aria-label="Alignment and weight">${Object.entries(ALIGN).map(([k, v]) =>
       `<button class="btn ${o.align === k ? 'on' : ''}" type="button" data-align="${k}" aria-pressed="${o.align === k}">${v}</button>`).join('')}
@@ -938,6 +997,12 @@ function renderSheet() {
       markFonts(o);
       s.querySelector('.fonts .on')?.scrollIntoView({ block: 'center' });
     } else markFonts(o);
+  } else if (sheet === 'ink') {
+    if (!s.querySelector('.inks')) {
+      place = null;
+      s.innerHTML = windowHtml('Ink', inkWindow());
+    }
+    markInk(o);
   } else if (sheet === 'pick') {
     s.innerHTML = windowHtml('Clip to…', `<p class="note">Tap the picture to clip this one to.</p><div class="foot">${done('Cancel')}</div>`);
     hint('Tap the picture to clip this one to.');
@@ -1023,9 +1088,13 @@ $('#sheet').addEventListener('click', async (e) => {
     renderSheet();
   } else if ('unslide' in d) ed.setLook({ bright: null, contrast: null, sat: null });
   else if ('fonts' in d) openSheet('font');
+  else if ('wheel' in d) openSheet('ink');
   else if (d.sheet) openSheet(d.sheet);
   else if (d.font) pickFont(d.font);
   else if (d.ink) ed.setText({ ink: d.ink });
+  else if ((d.grey || d.level) && e.detail) return; // a finger has already set it; the rest is for keys
+  else if (d.grey) setInk(d.grey);
+  else if (d.level) setInk(colorAt((place = { ...place, level: Number(d.level) })));
   else if (d.strip) ed.setText({ strip: d.strip });
   else if (d.align) ed.setText({ align: d.align });
   else if ('raster' in d) rasterize();
@@ -1086,6 +1155,41 @@ $('#sheet').addEventListener('input', (e) => {
 $('#sheet').addEventListener('change', (e) => {
   if (e.target.id === 'textBox') ed.settleText();
   else if (e.target.dataset.range) slide(e.target, false);
+});
+// over the wheel, the brightnesses and the greys the words follow the finger; letting
+// go is one step in the history
+$('#sheet').addEventListener('pointerdown', (e) => {
+  const part = e.target.closest('.wheel, .levels, .greys');
+  if (!part || e.button) return;
+  e.preventDefault();
+  part.setPointerCapture(e.pointerId);
+  ed.settleText();
+  let color = inkUnder(part, e);
+  setInk(color, true);
+  const move = (m) => {
+    if (m.pointerId !== e.pointerId) return;
+    const c = inkUnder(part, m);
+    if (c !== color) setInk((color = c), true);
+  };
+  const end = (m) => {
+    if (m.pointerId !== e.pointerId) return;
+    part.removeEventListener('pointermove', move);
+    part.removeEventListener('pointerup', end);
+    part.removeEventListener('pointercancel', end);
+    setInk(color);
+  };
+  part.addEventListener('pointermove', move);
+  part.addEventListener('pointerup', end);
+  part.addEventListener('pointercancel', end);
+});
+$('#sheet').addEventListener('keydown', (e) => {
+  if (!e.target.matches('.wheel')) return;
+  const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  e.stopPropagation(); // they nudge the layer elsewhere
+  place = { ...place, hue: (place.hue + step[0] + 16) % 16, ring: Math.min(3, Math.max(step[0] ? 1 : 0, place.ring + step[1])) };
+  setInk(colorAt(place));
 });
 // a touch on the board puts the keyboard away, so the page can be seen
 $('#stage').addEventListener('pointerdown', () => {

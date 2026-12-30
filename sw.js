@@ -2,7 +2,7 @@
 // soon as there is a connection, with the cache as the fallback. The typefaces in
 // fonts/more and files from elsewhere (the cut-out model) never change, so they come
 // from the cache first, and are only fetched when they are used.
-const CACHE = 'paste-up-v5';
+const CACHE = 'paste-up-v6';
 const MODELS = 'paste-up-models'; // kept across updates: about 45 MB
 const FONTS = 'paste-up-fonts'; // the typefaces picked so far; kept across updates too
 const SHELL = [
@@ -23,6 +23,7 @@ const SHELL = [
   'js/effects.js',
   'js/text.js',
   'js/samples.js',
+  'js/wheel.js',
   'js/cut.js',
   'js/subject.js',
   'js/history.js',

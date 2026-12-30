@@ -99,6 +99,7 @@ export function onOffer(id) {
   return found.get(id);
 }
 
+// The inks at hand. Any other is stored as the colour itself, '#rrggbb'.
 export const INKS = [
   { id: 'black', label: 'Black', color: '#141414' },
   { id: 'white', label: 'White', color: '#ffffff' },
@@ -116,7 +117,7 @@ export const STRIPS = [
   { id: 'yellow', label: 'Yellow', color: '#f6d30b' },
 ];
 
-const ink = (id) => (INKS.find((i) => i.id === id) || INKS[0]).color;
+export const inkColor = (id) => (id?.[0] === '#' ? id : (INKS.find((i) => i.id === id) || INKS[0]).color);
 const strip = (id) => STRIPS.find((i) => i.id === id)?.color || null;
 const font = (o, size) => `${o.bold && !faceOf(o.font).one ? 700 : 400} ${size}px ${faceOf(o.font).family}`;
 
@@ -189,7 +190,7 @@ export function drawText(o, k) {
       x.fillStyle = back;
       x.fillRect(left - m.pad.x * 0.8, top + 0.04 * EM, tw + m.pad.x * 1.6, LINE * EM - 0.08 * EM);
     }
-    x.fillStyle = ink(o.ink);
+    x.fillStyle = inkColor(o.ink);
     x.fillText(t, left, top + (LINE * EM) / 2 + DROP);
   });
   return c;

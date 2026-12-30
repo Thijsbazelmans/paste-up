@@ -197,12 +197,13 @@ svg.px { width: 32px; height: 32px; flex: none; display: block; }
 .sheet[data-tint='order'] { --tint: var(--tint-order); }
 .sheet[data-tint='export'] { --tint: var(--tint-export); }
 .sheet[data-tint='look'] { --tint: var(--tint-look); }
-.sheet[data-tint='text'], .sheet[data-tint='font'] { --tint: var(--tint-text); }
+.sheet[data-tint='text'], .sheet[data-tint='font'], .sheet[data-tint='ink'] { --tint: var(--tint-text); }
 
 /* Look and Text: a caption, then its choices */
 .group { display: grid; grid-template-columns: 64px 1fr; align-items: center; gap: 0 4px; }
 .group .cap { font-weight: 700; }
 .group .row { gap: 10px; padding: 2px 0; }
+@media (max-width: 374px) { .text-controls .group .row { gap: 7px; } }
 /* the captions of the sliders are long: a wider column, and tighter buttons beside it */
 .wide-caps { display: flex; flex-direction: column; gap: 6px; }
 .wide-caps .group { grid-template-columns: 92px 1fr; }
@@ -273,6 +274,15 @@ svg.px { width: 32px; height: 32px; flex: none; display: block; }
 .size.on small { color: var(--paper); }
 .swatch { width: 36px; height: 36px; border: var(--line); box-shadow: var(--drop); padding: 0; }
 .swatch.on { outline: var(--px) solid var(--ink); outline-offset: 4px; }
+/* the colour wheel, big and as a button */
+.swatch.more { background: var(--paper) center / 32px 32px no-repeat; image-rendering: pixelated; }
+.inks { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 12px 14px; }
+.inks .wheel { width: 200px; height: 200px; image-rendering: pixelated; cursor: crosshair; touch-action: none; }
+.inks .levels { display: grid; border: var(--line); box-shadow: var(--drop); touch-action: none; }
+.inks .greys { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(16, 1fr); height: 32px; border: var(--line); box-shadow: var(--drop); touch-action: none; }
+.inks button { box-shadow: none; cursor: crosshair; }
+.inks button.on { box-shadow: inset 0 0 0 4px #000; }
+.inks button.on.dark { box-shadow: inset 0 0 0 4px #fff; }
 .swatch.none { background: conic-gradient(#ccc 25%, #fff 0 50%, #ccc 0 75%, #fff 0) 0 0 / 8px 8px; }
 
 /* layers: a Finder list */
