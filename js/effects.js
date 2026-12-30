@@ -1,88 +1,146 @@
-// How a layer looks: its tone (black and white, high contrast) and its edges
-// (a paper margin, plain or torn, and a shadow under it). All of it is worked out
-// in the layer's own units, so it turns, flips and scales with the layer.
+// How a layer looks: its tone (black and white, photocopy), its brightness,
+// contrast and saturation, and its edges (a paper margin, plain or torn, and a
+// shadow under it). Edges are worked out in the layer's own units, so they turn,
+// flip and scale with the layer.
 import { canvas, release } from './images.js';
 import { clipCuts } from './clips.js';
 
-// ---- tone ----
+// ---- tone, brightness, contrast, saturation ----
 
 export const TONES = [
   { id: null, label: 'Colour' },
   { id: 'bw', label: 'B&W' },
-  { id: 'contrast', label: 'Contrast' },
+  { id: 'contrast', label: 'Photocopy' },
 ];
+// The three sliders. 0 is the picture as it is, and is left out of the layer.
+export const ADJUST_RANGE = { min: -100, max: 100, step: 5 };
 
-// Grey levels: plain luminance, or for high contrast stretched between the
-// picture's own darks and lights and pushed apart, like a photocopy.
-const luts = new Map();
-export function toneLut(o, sample) {
-  const key = `${o.asset || 'text'}|${o.matte || ''}|${o.tone}`;
-  if (luts.has(key)) return luts.get(key);
-  const lut = new Uint8ClampedArray(256);
-  let lo = 0;
-  let hi = 255;
-  if (o.tone === 'contrast' && sample && o.type !== 'text') {
-    const w = sample.naturalWidth || sample.width;
-    const h = sample.naturalHeight || sample.height;
-    const k = Math.min(1, 256 / Math.max(w, h));
-    const c = canvas(w * k, h * k);
-    const x = c.getContext('2d');
-    x.drawImage(sample, 0, 0, c.width, c.height);
-    const d = x.getImageData(0, 0, c.width, c.height).data;
-    const hist = new Uint32Array(256);
-    let n = 0;
-    for (let i = 0; i < d.length; i += 4) {
-      if (d[i + 3] < 128) continue;
-      hist[(d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8]++;
-      n++;
-    }
-    release(c);
-    let seen = 0;
-    lo = -1;
-    for (let v = 0; v < 256; v++) {
-      seen += hist[v];
-      if (lo < 0 && seen > n * 0.03) lo = v;
-      if (seen > n * 0.97) {
-        hi = v;
-        break;
-      }
-    }
-    if (hi - lo < 16) [lo, hi] = [0, 255];
+export const isToned = (o) => Boolean(o.tone || o.bright || o.contrast || o.sat);
+const toneKey = (o) => `${o.tone || ''}|${o.bright || 0}|${o.contrast || 0}|${o.tone ? 0 : o.sat || 0}`;
+
+// Where a picture's own darks and lights are, for the photocopy.
+const levels = new Map();
+function levelsOf(o, sample) {
+  const key = `${o.asset}|${o.matte || ''}`;
+  if (levels.has(key)) return levels.get(key);
+  const w = sample.naturalWidth || sample.width;
+  const h = sample.naturalHeight || sample.height;
+  const k = Math.min(1, 256 / Math.max(w, h));
+  const c = canvas(w * k, h * k);
+  const x = c.getContext('2d');
+  x.drawImage(sample, 0, 0, c.width, c.height);
+  const d = x.getImageData(0, 0, c.width, c.height).data;
+  release(c);
+  const hist = new Uint32Array(256);
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 128) continue;
+    hist[(d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8]++;
+    n++;
   }
+  let lo = -1;
+  let hi = 255;
+  let seen = 0;
   for (let v = 0; v < 256; v++) {
-    let t = Math.min(1, Math.max(0, (v - lo) / Math.max(1, hi - lo)));
-    if (o.tone === 'contrast') t = t < 0.5 ? 0.5 * (2 * t) ** 2.4 : 1 - 0.5 * (2 - 2 * t) ** 2.4;
+    seen += hist[v];
+    if (lo < 0 && seen > n * 0.03) lo = v;
+    if (seen > n * 0.97) {
+      hi = v;
+      break;
+    }
+  }
+  const found = hi - lo < 16 ? [0, 255] : [lo, hi];
+  levels.set(key, found);
+  return found;
+}
+
+// What each level becomes. Contrast turns around the middle; brightness bends the
+// curve, so that white paper stays white and black ink stays black (which Multiply
+// and Screen count on). A photocopy is stretched between the picture's own darks and
+// lights first and pushed apart last, so brightness sets how much of it turns black.
+function toneLut(o, sample) {
+  const copy = o.tone === 'contrast';
+  const [lo, hi] = copy && o.type !== 'text' ? levelsOf(o, sample) : [0, 255];
+  const c = (o.contrast || 0) / 100;
+  const slope = c < 0 ? 1 + 0.9 * c : 1 / (1 - 0.75 * c);
+  const bend = 2 ** (-1.5 * ((o.bright || 0) / 100));
+  const lut = new Uint8ClampedArray(256);
+  for (let v = 0; v < 256; v++) {
+    let t = Math.min(1, Math.max(0, (v - lo) / (hi - lo)));
+    t = Math.min(1, Math.max(0, 0.5 + (t - 0.5) * slope)) ** bend;
+    if (copy) t = t < 0.5 ? 0.5 * (2 * t) ** 2.4 : 1 - 0.5 * (2 - 2 * t) ** 2.4;
     lut[v] = Math.round(t * 255);
   }
-  luts.set(key, lut);
   return lut;
 }
 
-// Grey a canvas in place, a band at a time to keep memory down.
-export function applyTone(c, lut) {
+// Change a canvas in place, a band at a time to keep memory down. `sample` is the
+// working copy, so that a saved picture gets the same levels as the screen.
+export function applyTone(c, o, sample) {
+  const lut = toneLut(o, sample);
+  const s = (o.sat || 0) / 100;
+  const k = o.tone ? 0 : s < 0 ? 1 + s : 1 + 1.5 * s; // how far from its grey a colour stays
   const x = c.getContext('2d');
   for (let y = 0; y < c.height; y += 256) {
     const h = Math.min(256, c.height - y);
     const d = x.getImageData(0, y, c.width, h);
     const a = d.data;
-    for (let i = 0; i < a.length; i += 4) {
-      const v = lut[(a[i] * 77 + a[i + 1] * 150 + a[i + 2] * 29) >> 8];
-      a[i] = a[i + 1] = a[i + 2] = v;
+    if (k === 1) {
+      for (let i = 0; i < a.length; i += 4) {
+        a[i] = lut[a[i]];
+        a[i + 1] = lut[a[i + 1]];
+        a[i + 2] = lut[a[i + 2]];
+      }
+    } else {
+      for (let i = 0; i < a.length; i += 4) {
+        const v = (a[i] * 77 + a[i + 1] * 150 + a[i + 2] * 29) >> 8;
+        if (k === 0) {
+          a[i] = a[i + 1] = a[i + 2] = lut[v];
+          continue;
+        }
+        for (let j = i; j < i + 3; j++) {
+          const q = v + (a[j] - v) * k;
+          a[j] = lut[q < 0 ? 0 : q > 255 ? 255 : q | 0];
+        }
+      }
     }
     x.putImageData(d, 0, y);
   }
 }
 
+// Each picture's toned versions, by their settings: copies of a layer can look
+// different, and copies that look the same share one. While a slider moves (live)
+// a smaller version will do.
+const LIVE_MAX = 800;
 const toned = new WeakMap();
-export function toneTexture(o, img) {
-  if (!o.tone) return img;
-  const had = toned.get(img);
-  if (had?.tone === o.tone) return had.canvas;
-  if (had) release(had.canvas);
-  const c = canvas(img.naturalWidth || img.width, img.naturalHeight || img.height);
-  c.getContext('2d').drawImage(img, 0, 0);
-  applyTone(c, toneLut(o, img));
-  toned.set(img, { tone: o.tone, canvas: c });
+const plainOf = new WeakMap(); // toned canvas → the picture it was made from
+let frame = 0;
+export const newFrame = () => frame++;
+
+export function toneTexture(o, img, live = false) {
+  if (!isToned(o)) return img;
+  if (!toned.has(img)) toned.set(img, new Map());
+  const made = toned.get(img);
+  const key = toneKey(o);
+  const had = made.get(key) || (live && made.get(`${key}|live`));
+  if (had) {
+    had.frame = frame;
+    return had.canvas;
+  }
+  // drop what the last frames no longer used
+  for (const [k, m] of made) {
+    if (m.frame >= frame - 1) continue;
+    release(m.canvas);
+    made.delete(k);
+  }
+  const w = img.naturalWidth || img.width;
+  const h = img.naturalHeight || img.height;
+  const k = live ? Math.min(1, LIVE_MAX / Math.max(w, h)) : 1;
+  const c = canvas(w * k, h * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  applyTone(c, o, img);
+  made.set(k < 1 ? `${key}|live` : key, { canvas: c, frame });
+  plainOf.set(c, img);
   return c;
 }
 
@@ -328,7 +386,9 @@ export function edgeLayers(o, img, need, { cache, live = false, max = 1536 }) {
   // in steps of √2, at least as sharp as shown, so a thin edge stays crisp
   let k = 2 ** (Math.ceil(Math.log2(need) * 2) / 2);
   k = Math.min(k, max / (Math.max(o.w, o.h) + 2 * pad));
-  const key = [e?.id, e?.pt, o.shadow, o.w, o.h, o.s.toFixed(3), k.toFixed(4), idOf(img), cutsKey(o)].join('|');
+  // toning changes no outlines, so the edges of the plain picture will do
+  const plain = plainOf.get(img) || img;
+  const key = [e?.id, e?.pt, o.shadow, o.w, o.h, o.s.toFixed(3), k.toFixed(4), idOf(plain), cutsKey(o)].join('|');
   const had = cache.get(o.id);
   if (had && (had.key === key || live)) return had;
 
@@ -340,7 +400,7 @@ export function edgeLayers(o, img, need, { cache, live = false, max = 1536 }) {
   x.save();
   x.setTransform(k, 0, 0, k, (pad + o.w / 2) * k, (pad + o.h / 2) * k);
   clipCuts(x, o);
-  x.drawImage(img, -o.w / 2, -o.h / 2, o.w, o.h);
+  x.drawImage(plain, -o.w / 2, -o.h / 2, o.w, o.h);
   x.restore();
   fill(shape, PAPER);
 

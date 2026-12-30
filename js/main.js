@@ -7,8 +7,9 @@ import * as ed from './editor.js';
 import { cutTool, pickTool, SHAPES } from './cut.js';
 import { newProject, PAGES, BACKGROUNDS, byId } from './doc.js';
 import { renderPage, BLENDS } from './render.js';
-import { FONTS, INKS, STRIPS } from './text.js';
-import { TONES, EDGES, SHADOWS, EDGE_RANGE, edgeOf, shadowOf } from './effects.js';
+import { FONTS, INKS, STRIPS, rasterText, refitText, loadFont, onOffer } from './text.js';
+import { SAMPLES } from './samples.js';
+import { TONES, ADJUST_RANGE, EDGES, SHADOWS, EDGE_RANGE, edgeOf, shadowOf } from './effects.js';
 import { findSubject, newMatte, isLoaded } from './subject.js';
 import { THEMES, applyTheme, startTheme, theme, onTheme } from './theme.js';
 
@@ -16,7 +17,7 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const slug = (s) => String(s || 'page').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'page';
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const VERSION = '1.3';
+const VERSION = '1.4';
 
 let screen = 'projects';
 let doc = null; // the page being edited
@@ -119,8 +120,9 @@ function menus() {
       { label: 'Duplicate', key: '⌘D', disabled: !o, run: () => ed.duplicate() },
       { label: 'Delete', key: '⌫', disabled: !o, run: () => ed.remove() },
       { label: 'Deselect', disabled: !o, run: () => ed.select(null) },
+      { label: 'Lock', checked: Boolean(o?.locked), disabled: !o, run: () => ed.setLocked(o.id, !o.locked) },
       '-',
-      ...(o?.type === 'text' ? [{ label: 'Edit text…', run: () => openSheet('text') }] : []),
+      ...(o?.type === 'text' ? [{ label: 'Edit text…', run: () => openSheet('text') }, { label: 'Rasterize', run: rasterize }] : []),
       { label: 'Look…', disabled: !o, run: () => openSheet('look') },
     ] },
     { title: 'Page', items: [
@@ -128,6 +130,8 @@ function menus() {
       { label: 'Layers…', run: () => openSheet('layers') },
     ] },
     { title: 'View', items: [
+      { label: 'Page only', checked: ed.guides.pageOnly, run: () => ed.setGuides({ pageOnly: !ed.guides.pageOnly }) },
+      '-',
       { label: 'Rulers', checked: ed.guides.rulers, run: () => ed.setGuides({ rulers: !ed.guides.rulers }) },
       { label: 'Grid', checked: ed.guides.grid, run: () => ed.setGuides({ grid: !ed.guides.grid }) },
       '-',
@@ -431,10 +435,15 @@ async function openProject(id) {
   $('#title').textContent = p.name;
   document.title = `${p.name} · Paste-up`;
   closeSheet();
+  // the pixel face may not be in yet, and never needed more room
+  for (const o of doc.objects) if (o.type === 'text' && FONTS[o.font]?.first && o.font !== 'pixel') refitText(o);
   ed.open(doc);
   refresh();
   // pictures decode in the background; say so instead of showing a bare page
   const waits = doc.objects.flatMap((o) => [o.asset, o.matte].filter(Boolean)).map(ready);
+  for (const id of new Set(doc.objects.filter((o) => o.type === 'text').map((o) => o.font))) {
+    waits.push(loadFont(id).then((ok) => ok || toast(needsNet(id), 5000)));
+  }
   if (waits.length) {
     const slow = setTimeout(() => busy('Opening the pictures…'), 250);
     await Promise.all(waits);
@@ -501,6 +510,7 @@ ed.mount($('#board'), $('#stage'), {
 
 $('#closeBox').addEventListener('click', () => (location.hash = ''));
 $('#zoomBox').addEventListener('click', () => ed.fit());
+$('#deselect').addEventListener('click', () => ed.select(null));
 $('#emptyAdd').addEventListener('click', () => $('#picker').click());
 $('#title').addEventListener('click', async () => {
   const name = prompt('Name this page', doc.name)?.trim();
@@ -510,6 +520,11 @@ $('#title').addEventListener('click', async () => {
   document.title = `${name} · Paste-up`;
   saveNow();
 });
+
+// Always there while a layer is selected. The windows about that layer have Done as
+// their way out, and need the room to show it.
+const ABOUT_LAYER = ['look', 'text', 'font', 'order', 'cut', 'clip', 'pick'];
+const showDeselect = () => ($('#deselect').hidden = !ed.selected() || ABOUT_LAYER.includes(sheet));
 
 let toolsFor = '';
 function toolKey() {
@@ -521,11 +536,12 @@ function refresh() {
   const o = ed.selected();
   renderMenubar();
   $('#empty').hidden = doc.objects.length > 0 || Boolean(sheet);
-  if (!o && ['order', 'cut', 'clip', 'pick', 'look', 'text'].includes(sheet)) closeSheet();
-  else if (sheet === 'text' && o.type !== 'text') closeSheet();
-  else if (['layers', 'order', 'clip', 'cut', 'page', 'look', 'text'].includes(sheet)) renderSheet();
+  if (!o && ABOUT_LAYER.includes(sheet)) closeSheet();
+  else if (['text', 'font'].includes(sheet) && o.type !== 'text') closeSheet();
+  else if (['layers', 'order', 'clip', 'cut', 'page', 'look', 'text', 'font'].includes(sheet)) renderSheet();
   const key = toolKey();
   if (key !== toolsFor) renderTools(key);
+  showDeselect();
 }
 
 const TOOLS = {
@@ -547,13 +563,37 @@ const TOOLS = {
     ['remove', 'Delete', () => ed.remove(), 'danger'],
   ],
 };
-// a text layer has its words where a picture has its look; the look is a tap further
-TOOLS.text = [['text', 'Text', () => openSheet('text')], ...TOOLS.object.slice(1)];
+// a text layer can do all a picture can, and has its words as well
+TOOLS.text = [['text', 'Text', () => openSheet('text')], ...TOOLS.object];
 
 function addText() {
   if (!doc) return;
   ed.addText();
   openSheet('text', { focus: true });
+}
+
+// Turn the words into a picture, for good apart from Undo.
+async function rasterize() {
+  if (sheet) closeSheet();
+  const page = doc;
+  const o = ed.selected();
+  if (o?.type !== 'text') return;
+  busy('Making a picture of it…');
+  try {
+    const c = rasterText(o);
+    const blob = await toBlob(c);
+    release(c);
+    const asset = await importBlob(blob, o.name);
+    await ready(asset.id);
+    if (doc !== page) return;
+    ed.toPicture(o.id, asset);
+    toast('It is a picture now. Undo brings the words back.');
+  } catch (err) {
+    console.error(err);
+    toast('Could not make a picture of this text.');
+  } finally {
+    busy(null);
+  }
 }
 
 function renderTools(key) {
@@ -660,6 +700,7 @@ function openSheet(name, { focus = false } = {}) {
   $('#tools').hidden = true;
   $('#sheet').hidden = false;
   $('#empty').hidden = true;
+  showDeselect();
   renderSheet();
   const box = $('#textBox');
   if (focus && box) {
@@ -681,6 +722,7 @@ function closeSheet() {
   if (doc) {
     $('#empty').hidden = doc.objects.length > 0;
     renderTools(toolKey());
+    showDeselect();
   }
 }
 
@@ -694,8 +736,15 @@ const pick = (label, o, key, list, on = o[key] || null) =>
   `<div class="group" role="radiogroup" aria-label="${label}"><span class="cap">${label}</span><div class="row seg">${list.map((x) =>
     `<button class="btn ${on === x.id ? 'on' : ''}" type="button" role="radio" aria-checked="${on === x.id}" data-look="${key}" data-v="${x.id || ''}">${x.label}</button>`).join('')}</div></div>`;
 
-// Sliders under Edge and Shadow: what they set, and how the value reads.
+// The sliders: what they set, and how the value reads. The first three are captioned
+// like the rows of buttons and rest at 0; the others belong to the row above them.
+const adjust = (key, label) => ({
+  label, ...ADJUST_RANGE, own: true, value: (o) => o[key] || 0, text: (v) => (v > 0 ? `+${v}` : `${v}`.replace('-', '−')), aria: label,
+});
 const SLIDERS = {
+  bright: adjust('bright', 'Brightness'),
+  contrast: adjust('contrast', 'Contrast'),
+  sat: adjust('sat', 'Saturation'),
   edgeW: { label: 'Width', ...EDGE_RANGE, value: (o) => edgeOf(o).pt, text: (v) => `${v} pt`, aria: 'Edge width in points' },
   shadowA: { label: 'Angle', min: 0, max: 355, step: 5, value: (o) => shadowOf(o).angle, text: (v) => `${v}°`, aria: 'Where the light comes from, in degrees' },
 };
@@ -708,12 +757,12 @@ function shadowPicture(deg) {
   return `<svg viewBox="0 0 24 24" aria-hidden="true" shape-rendering="crispEdges"><rect x="${5 + dx}" y="${5 + dy}" width="14" height="14" fill="currentColor" opacity="0.45"/><rect x="5.5" y="5.5" width="13" height="13" style="fill:var(--paper)" stroke="currentColor"/></svg>`;
 }
 
-function slider(o, key) {
+function slider(o, key, off = false) {
   const d = SLIDERS[key];
-  const v = d.value(o);
-  return `<div class="group"><span class="cap"></span><div class="slide">
-    <span>${d.label}</span>
-    <input type="range" min="${d.min}" max="${d.max}" step="${d.step}" value="${v}" data-range="${key}" aria-label="${d.aria}">
+  const v = off ? 0 : d.value(o);
+  return `<div class="group ${off ? 'off' : ''}"><span class="cap">${d.own ? d.label : ''}</span><div class="slide">
+    ${d.own ? '' : `<span>${d.label}</span>`}
+    <input type="range" min="${d.min}" max="${d.max}" step="${d.step}" value="${v}" data-range="${key}" aria-label="${d.aria}" ${off ? 'disabled' : ''}>
     <output>${d.text(v)}</output>${key === 'shadowA' ? `<span class="sun">${shadowPicture(v)}</span>` : ''}
   </div></div>`;
 }
@@ -728,14 +777,24 @@ function slide(input, live) {
   if (sun) sun.innerHTML = shadowPicture(v);
   const o = ed.selected();
   // an edge from before the sliders becomes the same kind of edge with this width
-  ed.setLook({ [key]: v, ...(key === 'edgeW' ? { edge: edgeOf(o)?.id } : {}) }, { live });
+  ed.setLook({ [key]: SLIDERS[key].own ? v || null : v, ...(key === 'edgeW' ? { edge: edgeOf(o)?.id } : {}) }, { live });
 }
 const swatches = (list, key, on, what) => list.map((x) =>
   `<button class="swatch ${x.color ? '' : 'none'} ${on === x.id ? 'on' : ''}" type="button" data-${key}="${x.id}" title="${x.label}" aria-label="${x.label} ${what}" style="${x.color ? `background:${x.color}` : ''}"></button>`).join('');
 
-function lookNote(o) {
+// Look comes in two halves, so that the window stays short enough to
+// see the page while a slider moves.
+const LOOK_TABS = [['colour', 'Colour'], ['edges', 'Edges']];
+let lookTab = 'colour';
+
+function blendNote(o) {
   if (o.blend === 'multiply') return 'White lets through what is under it.';
   if (o.blend === 'screen') return 'Black lets through what is under it.';
+  if (o.tone === 'contrast') return 'Brightness sets how much turns black.';
+  return '';
+}
+
+function edgeNote(o) {
   if (o.shadow) return 'The angle is where the light comes from.';
   if (edgeOf(o)?.torn) return 'Torn out, with a paper margin.';
   if (o.edge) return 'Cut out with a paper margin.';
@@ -745,16 +804,59 @@ function lookNote(o) {
 const ALIGN = { left: 'Left', center: 'Middle', right: 'Right' };
 let textFor = null; // the text layer the Text window was drawn for
 
+const needsNet = (id) => `${FONTS[id].label} needs a connection the first time.`;
+
+// A typeface's name in its own letters. The ones to be fetched are drawn as outlines,
+// so that the list can show them all without fetching any.
+function inFace(id) {
+  const f = FONTS[id];
+  const s = SAMPLES[id];
+  return s ? `<svg class="sample" viewBox="0 -92 ${s[0]} 124" style="width:${(s[0] / 124).toFixed(3)}em" role="img" aria-label="${f.label}"><path d="${s[1]}" fill="currentColor"/></svg>`
+    : `<span style="font-family:${esc(f.family)}">${f.label}</span>`;
+}
+
+// The typefaces, by kind, as in a Font menu.
+function fontList(o) {
+  let group = '';
+  return `<div class="fonts" role="listbox" aria-label="Typefaces">${Object.entries(FONTS).filter(([id]) => onOffer(id) || id === o.font).map(([id, f]) => {
+    const head = f.group === group ? '' : `<p class="head">${f.group}</p>`;
+    group = f.group;
+    return `${head}<button type="button" role="option" data-font="${id}">${inFace(id)}</button>`;
+  }).join('')}</div>`;
+}
+
+let wanted = null; // the typeface on its way
+function markFonts(o) {
+  for (const b of document.querySelectorAll('#sheet [data-font]')) {
+    b.classList.toggle('on', b.dataset.font === o.font);
+    b.classList.toggle('coming', b.dataset.font === wanted);
+    b.setAttribute('aria-selected', b.dataset.font === o.font);
+  }
+}
+
+async function pickFont(id) {
+  const o = ed.selected();
+  wanted = id;
+  markFonts(o);
+  const ok = await loadFont(id);
+  if (wanted !== id) return; // another one was picked in the meantime
+  wanted = null;
+  if (!ok) toast(needsNet(id));
+  const now = ed.selected();
+  if (now?.id !== o.id || now.type !== 'text') return;
+  if (ok) ed.setText({ font: id });
+  markFonts(now);
+}
+
 function textControls(o) {
   return `
-    <div class="row scroll">${Object.entries(FONTS).map(([k, f]) =>
-      `<button class="btn face ${o.font === k ? 'on' : ''}" type="button" data-font="${k}" style="font-family:${esc(f.family)}">${f.label}</button>`).join('')}</div>
+    <div class="group"><span class="cap">Font</span><button class="popup" type="button" data-fonts aria-haspopup="listbox" aria-label="Font: ${(FONTS[o.font] || FONTS.grotesk).label}">${inFace(FONTS[o.font] ? o.font : 'grotesk')}</button></div>
     ${group('Ink', swatches(INKS, 'ink', o.ink, 'ink'), false)}
     ${group('Strip', swatches(STRIPS, 'strip', o.strip, 'strip of paper'), false)}
     <div class="row" role="group" aria-label="Alignment and weight">${Object.entries(ALIGN).map(([k, v]) =>
       `<button class="btn ${o.align === k ? 'on' : ''}" type="button" data-align="${k}" aria-pressed="${o.align === k}">${v}</button>`).join('')}
-      <button class="btn bold ${o.bold ? 'on' : ''}" type="button" data-bold aria-pressed="${Boolean(o.bold)}">Bold</button></div>
-    <div class="foot split"><button class="btn" type="button" data-sheet="look">${I.look}Look…</button>${done()}</div>`;
+      <button class="btn bold ${o.bold && !FONTS[o.font]?.one ? 'on' : ''}" type="button" data-bold aria-pressed="${Boolean(o.bold)}" ${FONTS[o.font]?.one ? 'disabled title="This typeface has one weight"' : ''}>Bold</button></div>
+    <div class="foot split"><button class="btn" type="button" data-raster title="Turn the words into a picture">Rasterize</button>${done()}</div>`;
 }
 
 function renderSheet() {
@@ -802,15 +904,21 @@ function renderSheet() {
       row.scrollLeft = on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2;
     }
   } else if (sheet === 'look') {
-    const text = o.type === 'text';
-    s.innerHTML = windowHtml('Look', `
-      ${text ? '' : pick('Tone', o, 'tone', TONES)}
-      ${pick('Blend', o, 'blend', BLENDS)}
-      ${pick('Edge', o, 'edge', EDGES, edgeOf(o)?.id || null)}
+    const blend = pick('Blend', o, 'blend', BLENDS);
+    const edges = `${pick('Edge', o, 'edge', EDGES, edgeOf(o)?.id || null)}
       ${edgeOf(o) ? slider(o, 'edgeW') : ''}
       ${pick('Shadow', o, 'shadow', SHADOWS)}
-      ${shadowOf(o) ? slider(o, 'shadowA') : ''}
-      <div class="foot split">${text ? `<button class="btn" type="button" data-sheet="text">${I.text}Text…</button>` : `<p class="note">${lookNote(o)}</p>`}${done()}</div>`);
+      ${shadowOf(o) ? slider(o, 'shadowA') : ''}`;
+    const foot = (left) => `<div class="foot split">${left}${done()}</div>`;
+    const slid = o.bright || o.contrast || o.sat;
+    s.innerHTML = windowHtml('Look', `
+      <div class="tabs" role="tablist">${LOOK_TABS.map(([id, label]) =>
+    `<button type="button" role="tab" aria-selected="${lookTab === id}" class="${lookTab === id ? 'on' : ''}" data-tab="${id}">${label}</button>`).join('')}</div>
+      ${lookTab === 'colour' ? `<div class="wide-caps">
+        ${pick('Tone', o, 'tone', TONES)}
+        ${slider(o, 'bright')}${slider(o, 'contrast')}${slider(o, 'sat', Boolean(o.tone))}
+        ${blend}</div>${foot(slid ? '<button class="link" type="button" data-unslide>Reset sliders</button>' : `<p class="note">${blendNote(o)}</p>`)}`
+    : `${edges}${foot(`<p class="note">${edgeNote(o)}</p>`)}`}`);
   } else if (sheet === 'text') {
     // the words stay put while the rest is drawn again, so typing is never interrupted
     const box = s.querySelector('#textBox');
@@ -823,8 +931,13 @@ function renderSheet() {
         <textarea id="textBox" class="words" rows="2" aria-label="The text" autocomplete="off" autocapitalize="sentences" spellcheck="false">${esc(o.text)}</textarea>
         <div class="text-controls">${textControls(o)}</div>`);
     }
-    const row = s.querySelector('.row.scroll');
-    row.scrollLeft = scrolled;
+  } else if (sheet === 'font') {
+    // the list stays put, so that it keeps its place while one after the other is tried
+    if (!s.querySelector('.fonts')) {
+      s.innerHTML = windowHtml('Font', `${fontList(o)}<div class="foot"><button class="btn default" type="button" data-sheet="text">Done</button></div>`);
+      markFonts(o);
+      s.querySelector('.fonts .on')?.scrollIntoView({ block: 'center' });
+    } else markFonts(o);
   } else if (sheet === 'pick') {
     s.innerHTML = windowHtml('Clip to…', `<p class="note">Tap the picture to clip this one to.</p><div class="foot">${done('Cancel')}</div>`);
     hint('Tap the picture to clip this one to.');
@@ -851,12 +964,16 @@ function renderSheet() {
       <div class="foot split"><p class="note">${esc(BACKGROUNDS.find((b) => b.id === doc.page.bg)?.label || '')} paper</p>${done()}</div>`);
   } else if (sheet === 'layers') {
     const rows = [...doc.objects].reverse();
+    // a locked layer stays put, so it doesn't count among those that move together
+    const moving = rows.filter((q) => q.link && !q.locked).length;
     const linked = rows.filter((q) => q.link).length;
-    // one click on All: if some are linked, unlink them all, else link them all;
-    // if some are hidden, show them all, else hide them all
+    const locked = rows.filter((q) => q.locked).length;
+    // one click on All: if some are locked, unlock them all, else lock them all;
+    // the same for linked; if some are hidden, show them all, else hide them all
     const hidden = rows.filter((q) => q.hidden).length;
     const head = `<div class="layers-head">
       <span class="count">${plural(rows.length, 'layer')}</span>
+      <button class="all" type="button" data-lock-all="${locked ? 0 : 1}" aria-label="${locked ? 'Unlock all layers' : 'Lock all layers'}" title="${locked ? 'Unlock all' : 'Lock all'}">All</button>
       <button class="all" type="button" data-link-all="${linked ? 0 : 1}" aria-label="${linked ? 'Unlink all layers' : 'Link all layers'}" title="${linked ? 'Unlink all' : 'Link all'}">All</button>
       <button class="all" type="button" data-show-all="${hidden ? 1 : 0}" aria-label="${hidden ? 'Show all layers' : 'Hide all layers'}" title="${hidden ? 'Show all' : 'Hide all'}">All</button>
     </div>`;
@@ -869,12 +986,14 @@ function renderSheet() {
         <span class="grip" aria-label="Drag to reorder">${I.grip}</span>
         ${q.type === 'text' ? `<span class="thumb text">${I.text}</span>` : `<img alt="" src="${tex(q.asset)?.img.src || ''}">`}
         <span class="label" data-pick><b>${esc(q.name)}</b>${what ? `<small>${what}</small>` : ''}</span>
+        <button class="lock ${q.locked ? 'on' : ''}" type="button" data-lock aria-pressed="${Boolean(q.locked)}" aria-label="Lock ${esc(q.name)}">${q.locked ? I.lock : I.unlock}</button>
         <button class="chain ${q.link ? 'on' : ''}" type="button" data-link aria-pressed="${Boolean(q.link)}" aria-label="Link ${esc(q.name)}">${q.link ? I.link : I.unlink}</button>
         <button class="eye" type="button" data-eye aria-label="${q.hidden ? 'Show' : 'Hide'} ${esc(q.name)}">${q.hidden ? I.eyeOff : I.eye}</button>
       </li>`;
     }).join('')}</ul></div>` : '<p class="note">No pictures on this page yet.</p>'}
-      <div class="foot split"><p class="note">${linked === 1 ? 'Link one more to move them as one.'
-        : linked ? `${plural(linked, 'layer')} move, scale and turn as one.` : rows.length > 1 ? 'Linked layers move, scale and turn as one.' : ''}</p>${done()}</div>`);
+      <div class="foot split"><p class="note">${moving === 1 && linked === 1 ? 'Link one more to move them as one.'
+        : moving > 1 ? `${plural(moving, 'layer')} move, scale and turn as one.`
+          : locked ? 'Touches go through a locked layer.' : rows.length > 1 ? 'Linked layers move, scale and turn as one.' : ''}</p>${done()}</div>`);
   } else if (sheet === 'export') {
     const { w, h } = doc.page;
     const px = `${Math.round(w * out.scale)} × ${Math.round(h * out.scale)} pixels`;
@@ -899,11 +1018,17 @@ $('#sheet').addEventListener('click', async (e) => {
   if ('done' in d) closeSheet();
   // a new kind of edge starts at its own width
   else if (d.look) ed.setLook({ [d.look]: d.v || null, ...(d.look === 'edge' ? { edgeW: null } : {}) });
+  else if (d.tab) {
+    lookTab = d.tab;
+    renderSheet();
+  } else if ('unslide' in d) ed.setLook({ bright: null, contrast: null, sat: null });
+  else if ('fonts' in d) openSheet('font');
   else if (d.sheet) openSheet(d.sheet);
-  else if (d.font) ed.setText({ font: d.font });
+  else if (d.font) pickFont(d.font);
   else if (d.ink) ed.setText({ ink: d.ink });
   else if (d.strip) ed.setText({ strip: d.strip });
   else if (d.align) ed.setText({ align: d.align });
+  else if ('raster' in d) rasterize();
   else if ('bold' in d) ed.setText({ bold: !o.bold });
   else if (d.order) ed.order(d.order);
   else if (d.shape) {
@@ -928,6 +1053,10 @@ $('#sheet').addEventListener('click', async (e) => {
   } else if ('repick' in d) startPick();
   else if (d.size) ed.setPage(d.size);
   else if (d.bg) ed.setBackground(d.bg);
+  else if ('lock' in d) {
+    const id = t.closest('[data-id]').dataset.id;
+    ed.setLocked(id, !byId(doc, id).locked);
+  } else if (d.lockAll) ed.lockAll(d.lockAll === '1');
   else if ('link' in d) {
     const id = t.closest('[data-id]').dataset.id;
     ed.setLink(id, !byId(doc, id).link);

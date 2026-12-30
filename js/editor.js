@@ -7,7 +7,7 @@
 import { whenReady } from './images.js';
 import { drawObjects, paint, textureFor } from './render.js';
 import { newText, layoutText, forgetText, whenFontsLoad } from './text.js';
-import { clearEdges } from './effects.js';
+import { clearEdges, newFrame } from './effects.js';
 import { bgColor, corners, centre, topAt, byId, transformed, hits, newObject, PAGES } from './doc.js';
 import * as history from './history.js';
 import { uid } from './store.js';
@@ -152,15 +152,25 @@ function checkerPattern() {
 
 // Off the page, pictures are dithered into the desktop: every other pixel of the
 // desktop pattern drawn over them, in step with the CSS pattern underneath.
+// While cutting, the whole picture has to show, also where it hangs off the page.
+const pageOnly = () => guides.pageOnly && !E.tool;
+
+// What lies over everything off the page: the desktop with holes in it, so that
+// what hangs off shows faintly, or the bare desktop when only the page is in view.
 let veil;
+let veilOpaque = false;
 function veilPattern() {
-  if (!veil) veil = ctx.createPattern(deskCanvas(Math.max(1, Math.round(PX * E.dpr)), true), 'repeat');
+  if (!veil || veilOpaque !== pageOnly()) {
+    veilOpaque = pageOnly();
+    veil = ctx.createPattern(deskCanvas(Math.max(1, Math.round(PX * E.dpr)), !veilOpaque), 'repeat');
+  }
   veil.setTransform(new DOMMatrix([1, 0, 0, 1, Math.round(E.view.x) * E.dpr, Math.round(E.view.y) * E.dpr]));
   return veil;
 }
 
 function draw() {
   queued = false;
+  newFrame();
   const { doc, view: v, dpr } = E;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, stage.width, stage.height);
@@ -192,7 +202,7 @@ function draw() {
       ctx.globalAlpha = 1;
     }
   }
-  drawObjects(ctx, doc, base, (q) => textureFor(q, q.s * zoom), {
+  drawObjects(ctx, doc, base, (q) => textureFor(q, q.s * zoom, sliding !== null && q.id === E.sel), {
     px: zoom,
     cache: edges,
     // while a finger is down, edges are not worked out again; while cutting, they are left off
@@ -274,7 +284,7 @@ function drawOverlay() {
 export const DPI = 300;
 export const STEPS = [1, 1 / 2, 1 / 4, 1 / 8, 1 / 16, 1 / 32];
 const RULER = 22;
-export const guides = { rulers: false, grid: false, step: 1 / 4 };
+export const guides = { rulers: false, grid: false, step: 1 / 4, pageOnly: false };
 try {
   Object.assign(guides, JSON.parse(localStorage.getItem('paste-up-guides') || '{}'));
 } catch {
@@ -514,13 +524,27 @@ const CHAIN = [
   '#ooooooooooooo#',
   '###############',
 ];
-function chainTag(c, q) {
+// A padlock on a tag, in place of the handles of a locked layer.
+const PADLOCK = [
+  '#############',
+  '#ooooooooooo#',
+  '#oooo###oooo#',
+  '#ooo#ooo#ooo#',
+  '#ooo#ooo#ooo#',
+  '#oo#######oo#',
+  '#oo###o###oo#',
+  '#oo###o###oo#',
+  '#oo#######oo#',
+  '#ooooooooooo#',
+  '#############',
+];
+function tag(c, q, rows) {
   const h = handles(q);
   const bottom = mid(h.cs[2], h.cs[3]);
   const dx = bottom[0] - h.ctr[0];
   const dy = bottom[1] - h.ctr[1];
   const len = Math.hypot(dx, dy) || 1;
-  drawSprite(c, CHAIN, bottom[0] + (dx / len) * 18, bottom[1] + (dy / len) * 18);
+  drawSprite(c, rows, bottom[0] + (dx / len) * 18, bottom[1] + (dy / len) * 18);
 }
 
 function drawSelection(c) {
@@ -533,7 +557,13 @@ function drawSelection(c) {
   const h = handles(o);
   antLine(c, h.cs);
   if (E.tool) return;
-  if (o.link) for (const q of [o, ...linked]) chainTag(c, q);
+  if (o.locked) {
+    // on the edge of the outline, and always somewhere on screen
+    const [x, y] = mid(h.cs[2], h.cs[3]);
+    drawSprite(c, PADLOCK, Math.min(E.W - 24, Math.max(24, x)), Math.min(E.H - 24, Math.max(24, y)));
+    return;
+  }
+  if (o.link) for (const q of [o, ...linked]) tag(c, q, CHAIN);
   antLine(c, [h.top, h.knob], { closed: false });
   for (const [x, y] of h.cs) pixelSquare(c, x, y, 10, true);
   drawSprite(c, KNOB, ...h.knob);
@@ -554,7 +584,9 @@ function at(e) {
 const snapshot = (o) => ({ x: o.x, y: o.y, s: o.s, r: o.r });
 
 // Layers with the link on move, scale and turn as one; everything else stays per layer.
-export const linkedWith = (o) => (o?.link && E.doc ? E.doc.objects.filter((q) => q.link && q !== o) : []);
+// A locked layer stays where it is, linked or not.
+export const linkedWith = (o) => (o?.link && !o.locked && E.doc
+  ? E.doc.objects.filter((q) => q.link && !q.locked && q !== o) : []);
 const grab = (o) => [o, ...linkedWith(o)].map((q) => [q, snapshot(q)]);
 
 // The same move for every layer in hand: scaled by k and turned by da around p0,
@@ -601,7 +633,8 @@ function startOne(p) {
     return;
   }
   const o = selected();
-  const h = o && handleAt(o, p);
+  const free = o && !o.locked;
+  const h = free && handleAt(o, p);
   if (h) {
     const pivot = centre(o);
     const ps = toScreen(pivot);
@@ -609,7 +642,7 @@ function startOne(p) {
     return;
   }
   // the selected object can be dragged wherever it shows, even under others
-  const hit = o && hits(o, ...page) ? o : topAt(E.doc, ...page);
+  const hit = free && hits(o, ...page) ? o : touchable(page);
   if (hit) {
     const again = hit.id === E.sel && performance.now() - lastTap.t < 400 && dist(p, lastTap.p) < 30;
     select(hit.id);
@@ -701,7 +734,7 @@ function up(e) {
       if (g.type === 'tool' && e.type === 'pointerup') E.tool.up?.(toPage(p), p, g.moved);
       else if (g.type === 'tool') E.tool.cancel?.();
       else if (g.type === 'pan' && !g.moved && e.type === 'pointerup') tapEmpty(p);
-      else if (g.type === 'move' && g.again && !g.moved && e.type === 'pointerup') on.doubleTap?.(selected());
+      else if (g.type === 'move' && !g.moved && e.type === 'pointerup') tapLayer(p);
     }
   }
   if (pointers.size === 0) {
@@ -712,6 +745,22 @@ function up(e) {
     }
   }
   requestDraw();
+}
+
+// The layer a touch at this point is for. With only the page in view, nothing
+// off the page can be touched.
+function touchable(page) {
+  const { w, h } = E.doc.page;
+  if (pageOnly() && (page[0] < 0 || page[1] < 0 || page[0] > w || page[1] > h)) return null;
+  return topAt(E.doc, ...page);
+}
+
+// Dragging moves the selected layer even where others cover it, but a tap picks
+// what is on top there, so a big picture doesn't keep the selection to itself.
+function tapLayer(p) {
+  const top = touchable(toPage(p));
+  if (top?.id !== E.sel) select(top?.id || null);
+  else if (g.again) on.doubleTap?.(selected());
 }
 
 function tapEmpty(p) {
@@ -840,6 +889,7 @@ export function duplicate() {
   const c = structuredClone(o);
   c.id = uid();
   delete c.link;
+  delete c.locked;
   c.x += E.doc.page.w * 0.03;
   c.y += E.doc.page.w * 0.03;
   E.doc.objects.splice(E.doc.objects.indexOf(o) + 1, 0, c);
@@ -988,8 +1038,20 @@ export function settleText() {
   commit();
 }
 
-// Tone, blend, edge and shadow. null is the plain choice, and is left out.
-// While a slider moves (live), the page follows; it goes into the history on release.
+// A text layer becomes a picture layer: same place, size, cuts, look and links.
+export function toPicture(id, asset) {
+  const o = byId(E.doc, id);
+  if (o?.type !== 'text') return;
+  o.s *= o.w / asset.w;
+  Object.assign(o, { asset: asset.id, w: asset.w, h: asset.h, boxed: true });
+  for (const k of ['type', 'text', 'font', 'bold', 'ink', 'strip', 'align']) delete o[k];
+  commit();
+}
+
+// Tone, sliders, blend, edge and shadow. null is the plain choice, and is left out.
+// While a slider moves (live), the page follows, a little coarser until it rests;
+// it goes into the history on release.
+let sliding = null;
 export function setLook(patch, { live = false } = {}) {
   const o = selected();
   if (!o) return;
@@ -997,13 +1059,22 @@ export function setLook(patch, { live = false } = {}) {
     if (v === null || v === undefined || v === '') delete o[k];
     else o[k] = v;
   }
-  if (live) requestDraw();
-  else commit();
+  clearTimeout(sliding);
+  sliding = null;
+  if (!live) {
+    commit();
+    return;
+  }
+  sliding = setTimeout(() => {
+    sliding = null;
+    requestDraw();
+  }, 250);
+  requestDraw();
 }
 
 export function nudge(dx, dy) {
   const o = selected();
-  if (!o) return;
+  if (!o || o.locked) return;
   for (const q of [o, ...linkedWith(o)]) {
     q.x += dx / E.view.z;
     q.y += dy / E.view.z;
@@ -1019,7 +1090,24 @@ export function setLink(id, on) {
   commit();
 }
 
-// The All buttons in Layers: link or unlink every layer, show or hide every layer.
+// A locked layer lets touches through to what is under it, and stays where it is.
+export function setLocked(id, on) {
+  const o = byId(E.doc, id);
+  if (!o) return;
+  if (on) o.locked = true;
+  else delete o.locked;
+  commit();
+}
+
+// The All buttons in Layers: lock, link or show every layer, or the reverse.
+export function lockAll(on) {
+  for (const o of E.doc.objects) {
+    if (on) o.locked = true;
+    else delete o.locked;
+  }
+  commit();
+}
+
 export function linkAll(on) {
   for (const o of E.doc.objects) {
     if (on) o.link = true;

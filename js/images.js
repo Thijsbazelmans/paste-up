@@ -171,7 +171,8 @@ export function solidAt(o, u, v) {
   if (o.type === 'text') return true;
   const t = tex(o.asset);
   if (!t) return true;
-  if (alphaAt(t.alpha, u, v) < 24) return false;
+  // and so are words that were made into a picture
+  if (!o.boxed && alphaAt(t.alpha, u, v) < 24) return false;
   if (o.matte) {
     const m = tex(o.matte);
     if (m && alphaAt(m.alpha, u, v) < 24) return false;

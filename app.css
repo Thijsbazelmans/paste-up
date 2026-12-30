@@ -155,6 +155,8 @@ svg.px { width: 32px; height: 32px; flex: none; display: block; }
 }
 .board.rulers .hint { top: 32px; }
 .hint { top: 10px; left: 50%; transform: translateX(-50%); text-align: center; pointer-events: none; }
+/* in thumb's reach, clear of the rulers and of the balloon at the top */
+.deselect { position: absolute; z-index: 5; right: calc(var(--safe-r) + 8px); bottom: 8px; }
 .toast { position: fixed; z-index: 50; left: 50%; transform: translateX(-50%); bottom: calc(var(--safe-b) + 108px); text-align: center; }
 
 .empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; pointer-events: none; text-align: center; padding: 24px; }
@@ -195,12 +197,22 @@ svg.px { width: 32px; height: 32px; flex: none; display: block; }
 .sheet[data-tint='order'] { --tint: var(--tint-order); }
 .sheet[data-tint='export'] { --tint: var(--tint-export); }
 .sheet[data-tint='look'] { --tint: var(--tint-look); }
-.sheet[data-tint='text'] { --tint: var(--tint-text); }
+.sheet[data-tint='text'], .sheet[data-tint='font'] { --tint: var(--tint-text); }
 
 /* Look and Text: a caption, then its choices */
 .group { display: grid; grid-template-columns: 64px 1fr; align-items: center; gap: 0 4px; }
 .group .cap { font-weight: 700; }
 .group .row { gap: 10px; padding: 2px 0; }
+/* the captions of the sliders are long: a wider column, and tighter buttons beside it */
+.wide-caps { display: flex; flex-direction: column; gap: 6px; }
+.wide-caps .group { grid-template-columns: 92px 1fr; }
+.wide-caps .row.seg { gap: 4px; }
+.wide-caps .seg .btn { padding: 2px 1px; }
+.group.off { color: var(--grey); }
+/* folder tabs: the open one runs into the window under it */
+.tabs { display: flex; gap: 4px; margin: 0 -12px; padding: 0 12px; border-bottom: var(--line); }
+.tabs button { padding: 2px 14px; border: var(--line); border-bottom: 0; background: var(--paper); font-weight: 700; }
+.tabs .on { background: var(--tint, var(--face)); margin-bottom: calc(var(--px) * -1); padding-bottom: calc(2px + var(--px)); }
 .text-controls { display: flex; flex-direction: column; gap: 12px; }
 
 /* the Look window's settings: a row of buttons each */
@@ -231,7 +243,22 @@ svg.px { width: 32px; height: 32px; flex: none; display: block; }
   -webkit-appearance: none; appearance: none;
 }
 .words:focus { outline: var(--px) solid var(--ink); outline-offset: 2px; }
-.btn.face { font-size: 17px; }
+/* a pop-up menu: shows the choice, and opens the list of them */
+.popup {
+  position: relative; display: flex; align-items: center; min-width: 0; min-height: 40px; margin-right: 2px; padding: 2px 34px 2px 10px; overflow: hidden;
+  background: var(--paper); border: var(--line); box-shadow: var(--drop); font-size: 20px; white-space: nowrap; text-align: left;
+}
+.popup::after { content: ''; position: absolute; right: 10px; top: 50%; margin-top: -4px; border: 8px solid transparent; border-top-color: var(--ink); border-bottom: 0; }
+.popup:active { background: var(--ink); color: var(--paper); }
+/* names in their own letters are smooth, not pixels */
+.popup, .fonts { -webkit-font-smoothing: antialiased; }
+.sample { display: block; flex: none; height: 1em; font-size: 1.24em; overflow: visible; }
+.fonts { overflow-y: auto; -webkit-overflow-scrolling: touch; max-height: 36dvh; border: var(--line); background: var(--paper); font-size: 22px; line-height: 1.2; overscroll-behavior: contain; }
+.fonts .head { margin: 0; padding: 8px 10px 2px 30px; font-size: 14px; color: var(--grey); -webkit-font-smoothing: none; }
+.fonts button { position: relative; display: flex; align-items: center; width: 100%; height: 44px; padding: 0 10px 0 30px; overflow: hidden; white-space: nowrap; text-align: left; }
+.fonts .on, .fonts button:active { background: var(--highlight); color: var(--paper); }
+.fonts .on::before { content: ''; position: absolute; left: 9px; top: 16px; width: 5px; height: 9px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.fonts .coming { opacity: 0.5; }
 .btn.bold { font-weight: 700; margin-left: auto; }
 .thumb.text { width: 40px; height: 40px; display: grid; place-items: center; border: var(--line); background: #fff; color: #000; flex: none; }
 .thumb.text svg.px { width: 32px; height: 32px; }
@@ -260,15 +287,15 @@ svg.px { width: 32px; height: 32px; flex: none; display: block; }
 .layer .label { flex: 1; min-width: 0; display: flex; flex-direction: column; cursor: pointer; }
 .layer .label b { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .layer .label small { font-size: 14px; }
-/* a header over the list: All above the chain and eye columns */
+/* a header over the list: All above the padlock, chain and eye columns */
 .layers-head { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 0; border: var(--line); border-bottom: 0; background: var(--face); }
 .layers-head .count { flex: 1; padding-left: 10px; font-size: 14px; }
 .layers-head .all { width: 36px; padding: 1px 0 2px; font-size: 14px; font-weight: 700; background: var(--paper); border: var(--line); box-shadow: var(--drop); }
 .layers-head .all:active { background: var(--ink); color: var(--paper); box-shadow: none; }
-.layer .eye, .layer .chain { padding: 4px; }
-.layer .eye svg.px, .layer .chain svg.px { width: 28px; height: 28px; }
-.layer .chain:not(.on) { color: var(--grey); }
-.layer.on .chain:not(.on) { color: var(--paper); }
+.layer .eye, .layer .chain, .layer .lock { padding: 4px; }
+.layer .eye svg.px, .layer .chain svg.px, .layer .lock svg.px { width: 28px; height: 28px; }
+.layer .chain:not(.on), .layer .lock:not(.on) { color: var(--grey); }
+.layer.on .chain:not(.on), .layer.on .lock:not(.on) { color: var(--paper); }
 .layer.hidden-obj img, .layer.hidden-obj .label { opacity: 0.5; }
 
 .result { display: flex; gap: 14px; align-items: center; }

@@ -22,8 +22,9 @@ Collage editor for the phone, a static web app. Owner's notes for Claude.
 | `js/doc.js` | document model and geometry (page ↔ object ↔ 0..1 picture coordinates) |
 | `js/render.js` | drawing: a layer's look (blend, then shadow, paper edge and picture), a clip to an object is a composite; export at full size |
 | `js/clips.js` | cuts as canvas clip paths (shared by drawing and edges) |
-| `js/effects.js` | tone (grey lookup tables, high contrast stretched per picture) and edges (paper margin by dilation, torn margin from a distance field plus noise, shadow by blur) |
-| `js/text.js` | text layers: faces, inks, strips; layout at 100 units to the em; drawn at the size shown |
+| `js/effects.js` | tone, brightness, contrast and saturation (lookup tables; the photocopy is stretched per picture) and edges (paper margin by dilation, torn margin from a distance field plus noise, shadow by blur) |
+| `js/text.js` | text layers: faces and fetching them, inks, strips; layout at 100 units to the em; drawn at the size shown |
+| `js/samples.js` | made by `tools/fonts.py`: the names of the fetched faces as outlines, for the Font list |
 | `js/cut.js` | the cutting, adjusting and picking tools; the geometry of cut frames |
 | `js/subject.js` | Subject cut-out: MediaPipe Interactive Segmenter (MagicTouch, Apache 2.0), pinned `@mediapipe/tasks-vision@1.5.0` from jsDelivr, model from Hugging Face; the result is stored as a matte asset |
 | `js/images.js` | import, decoding, alpha maps for hit tests, matte textures |
@@ -47,7 +48,8 @@ adjusting works through), `matte` (an alpha image asset) and `clip`
 (`{to, invert}`). The picture asset itself is never changed. Export draws from the
 originals when the working copy is too small for the output size.
 
-A layer's look is optional keys, left out when plain: `tone` (`bw`, `contrast`),
+A layer's look is optional keys, left out when plain: `tone` (`bw`, and `contrast`,
+which the app calls Photocopy), `bright`, `contrast`, `sat` (-100 to 100, 0 left out),
 `blend` (`multiply`, `screen`), `edge` (`clean`, `torn`; pages from before the sliders
 may still say `thin` or `thick`, read by `edgeOf` as clean at 3 and 6.5 pt), `edgeW`
 (points), `shadow` (`close`, `soft`), `shadowA` (degrees, where the light comes from,
@@ -56,18 +58,42 @@ so they stay the same when a layer is scaled; the torn pattern is seeded by the 
 units, so it stays put when zoomed or saved. Edge canvases are cached per layer and
 not worked out again while a finger is down or while cutting.
 
+Toned pictures are cached per picture and settings (`toneTexture`), dropped once a
+few frames no longer use them. While a slider moves a version of at most 800 px is
+made; a quarter of a second after it rests, the full one. Pixels, not `ctx.filter`:
+Safari has that only from iOS 18.
+
+`locked: true` keeps a layer out of `topAt`, so touches go through it, and out of
+moves, links and nudges. It can be selected from Layers; the buttons still work on it.
+A drag moves the selected layer even under others, a tap selects what is on top.
+
 `link: true` puts a layer in the page's one linked set: every gesture (move, scale,
 turn, pinch) and nudge applies the same transform to all of them, around the grabbed
 layer's pivot (`grab`/`apply` in `editor.js`). Flips, cuts, looks and order stay per
-layer; a copy is not linked.
+layer; a copy is not linked or locked.
 
 A text layer is `{type: 'text', text, font, bold, ink, strip, align}` with no `asset`;
 `w`/`h` are its layout at 100 units to the em (`layoutText` after every change) and `s`
 scales it like a picture. Hit tests use its whole box. Anything that walks `o.asset`
-must skip text layers.
+must skip text layers. Text takes every tool a picture does, with its words on top.
+Typefaces are in `FONTS`. One with a `file` is in `fonts/more` and is fetched when picked
+or when a page uses it (`loadFont`; `textTexture` draws nothing while it is on its way,
+a stand-in when it can't be had); `sw.js` keeps those in their own cache across updates.
+Don't put them in `SHELL` or in `@font-face`. `tools/fonts.py` makes the files and
+`samples.js`, and says how to add one. The files are complete fonts, not subsets: several
+licences reserve the name for unchanged copies. Faces the device lacks are left out of
+the list (`onOffer`). `measure` makes room for ink outside the line; `refitText` gives
+pages from before that the same room, without moving the letters.
+
+Rasterize (`rasterize` in `main.js`, `rasterText`, `toPicture`) draws it at twice its
+size on the page (1600 to 4096 px long), stores that as an asset and swaps it in under
+the same id, so clips and links to it hold. `boxed: true` on such a layer keeps the
+whole box touchable, as for text: thin letters are hard to hit.
 
 Rulers and grid (View menu) are drawn on the overlay canvas only, in inches at
-300 dpi, and remembered in localStorage (`paste-up-guides`), not in the page.
+300 dpi, and remembered in localStorage (`paste-up-guides`), not in the page. So is
+Page only, which draws the bare desktop over what hangs off the page instead of the
+dithered one, and lets no touch there reach a layer; it is off while a tool is active.
 
 Tested in the browser pane at phone size; iOS specifics to keep in mind: canvas
 memory is limited (shrink canvases to 1×1 after use, `release()`), `navigator.share`

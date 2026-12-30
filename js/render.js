@@ -5,8 +5,8 @@ import { objectTexture, canvas, release, loadImage, freeImage, ready, tex } from
 import { byId, bgColor } from './doc.js';
 import { assets } from './store.js';
 import { clipCuts } from './clips.js';
-import { textTexture, drawText } from './text.js';
-import { toneTexture, toneLut, applyTone, edgeLayers, clearEdges, shadowOf } from './effects.js';
+import { textTexture, drawText, loadFont } from './text.js';
+import { toneTexture, isToned, applyTone, edgeLayers, clearEdges, shadowOf } from './effects.js';
 
 export const BLENDS = [
   { id: null, label: 'Normal', op: 'source-over' },
@@ -15,10 +15,11 @@ export const BLENDS = [
 ];
 const opOf = (o) => BLENDS.find((b) => b.id === o.blend)?.op || 'source-over';
 
-// What to draw for a layer on screen, at `need` pixels to its unit.
-export function textureFor(o, need = 1) {
+// What to draw for a layer on screen, at `need` pixels to its unit; live while
+// one of its sliders moves.
+export function textureFor(o, need = 1, live = false) {
   const base = o.type === 'text' ? textTexture(o, need) : objectTexture(o);
-  return base && o.tone ? toneTexture(o, base) : base;
+  return base && toneTexture(o, base, live);
 }
 
 function place(ctx, o) {
@@ -116,23 +117,24 @@ export function drawObjects(ctx, doc, base, texFor, opts = {}) {
 // when the working copy is too small for it.
 async function sourceFor(o, scale, originals) {
   if (o.type === 'text') {
+    await loadFont(o.font);
     const c = drawText(o, Math.min(o.s * scale * 1.05, 8192 / Math.max(o.w, o.h)));
-    if (o.tone) applyTone(c, toneLut(o));
+    if (isToned(o)) applyTone(c, o, c);
     return { img: c, free: () => release(c) };
   }
   await ready(o.asset);
   if (o.matte) await ready(o.matte);
   const work = tex(o.asset);
   const need = o.w * o.s * scale;
-  if (!originals || !work || need <= work.img.naturalWidth * 1.05) return { img: textureFor(o) };
+  if (!originals || !work || need <= work.img.naturalWidth * 1.05) return null;
   const rec = await assets.get(o.asset);
   let img;
   try {
     img = await loadImage(rec.original);
   } catch {
-    return { img: textureFor(o) };
+    return null;
   }
-  if (!o.matte && !o.tone && need >= img.naturalWidth) return { img, free: () => freeImage(img) };
+  if (!o.matte && !isToned(o) && need >= img.naturalWidth) return { img, free: () => freeImage(img) };
   const k = Math.min(1, need / img.naturalWidth);
   const c = canvas(img.naturalWidth * k, img.naturalHeight * k);
   const x = c.getContext('2d');
@@ -144,8 +146,7 @@ async function sourceFor(o, scale, originals) {
     x.drawImage(tex(o.matte).img, 0, 0, c.width, c.height);
     x.globalCompositeOperation = 'source-over';
   }
-  // the same grey levels as on screen: worked out from the working copy
-  if (o.tone) applyTone(c, toneLut(o, objectTexture(o)));
+  if (isToned(o)) applyTone(c, o, objectTexture(o));
   return { img: c, free: () => release(c) };
 }
 
@@ -163,9 +164,9 @@ export async function renderPage(doc, { scale = 1, originals = false, opaque = f
   const edges = new Map();
   try {
     for (const o of doc.objects) sources.set(o.id, await sourceFor(o, scale, originals));
-    drawObjects(x, doc, [scale, 0, 0, scale, 0, 0], (o) => sources.get(o.id)?.img, { px: scale, cache: edges, max: originals ? 4096 : 1024 });
+    drawObjects(x, doc, [scale, 0, 0, scale, 0, 0], (o) => sources.get(o.id)?.img || textureFor(o), { px: scale, cache: edges, max: originals ? 4096 : 1024 });
   } finally {
-    for (const s of sources.values()) s.free?.();
+    for (const s of sources.values()) s?.free?.();
     clearEdges(edges);
     if (scratch) release(scratch);
     scratch = null;

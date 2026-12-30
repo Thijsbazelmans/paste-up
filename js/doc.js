@@ -162,7 +162,8 @@ function clipShows(doc, o, px, py) {
 export function topAt(doc, px, py) {
   for (let i = doc.objects.length - 1; i >= 0; i--) {
     const o = doc.objects[i];
-    if (!o.hidden && hits(o, px, py) && clipShows(doc, o, px, py)) return o;
+    // a touch goes through a locked layer to what is under it
+    if (!o.hidden && !o.locked && hits(o, px, py) && clipShows(doc, o, px, py)) return o;
   }
   return null;
 }
